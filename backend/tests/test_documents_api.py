@@ -1,0 +1,123 @@
+def test_upload_document_creates_metadata_and_processes_document(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+
+    response = client.post(
+        f"/api/workspaces/{login['current_workspace']['id']}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"Chapter 1\nLearning Agent", "text/plain")},
+    )
+
+    assert response.status_code == 202
+    payload = response.json()
+    assert payload["documents"][0]["filename"] == "notes.txt"
+    assert payload["documents"][0]["status"] == "completed"
+    assert payload["documents"][0]["file_hash"]
+    assert "Chapter 1" in payload["documents"][0]["preview_excerpt"]
+
+
+def test_workspace_document_list_isolated_by_owner(client):
+    admin_login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {admin_login['access_token']}"}
+
+    create = client.post(
+        "/api/auth/register",
+        json={"email": "other@example.com", "password": "Password123!"},
+    ).json()
+    other_headers = {"Authorization": f"Bearer {create['access_token']}"}
+
+    client.post(
+        f"/api/workspaces/{admin_login['current_workspace']['id']}/documents/upload",
+        headers=admin_headers,
+        files={"files": ("admin.txt", b"admin data", "text/plain")},
+    )
+    client.post(
+        f"/api/workspaces/{create['current_workspace']['id']}/documents/upload",
+        headers=other_headers,
+        files={"files": ("other.txt", b"other data", "text/plain")},
+    )
+
+    admin_docs = client.get(
+        f"/api/workspaces/{admin_login['current_workspace']['id']}/documents",
+        headers=admin_headers,
+    )
+    other_docs = client.get(
+        f"/api/workspaces/{create['current_workspace']['id']}/documents",
+        headers=other_headers,
+    )
+
+    assert {doc["filename"] for doc in admin_docs.json()["items"]} == {"admin.txt"}
+    assert {doc["filename"] for doc in other_docs.json()["items"]} == {"other.txt"}
+
+
+def test_upload_duplicate_file_returns_same_document_id(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    first = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"same content", "text/plain")},
+    )
+    second = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("copy.txt", b"same content", "text/plain")},
+    )
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert first.json()["documents"][0]["id"] == second.json()["documents"][0]["id"]
+    assert first.json()["documents"][0]["file_hash"] == second.json()["documents"][0]["file_hash"]
+
+
+def test_upload_image_document_records_failed_ocr_error(client, monkeypatch):
+    from backend.app.services.runtime import RuntimeServices
+
+    class FailingOcrProvider:
+        def extract_text(self, path):
+            raise RuntimeError("ocr failed")
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    app = client.app
+    original_services = app.state.services
+    app.state.services = RuntimeServices(
+        extractor=original_services.extractor,
+        embedder=original_services.embedder,
+        vector_index=original_services.vector_index,
+        embedding_backend=original_services.embedding_backend,
+        vector_store_backend=original_services.vector_store_backend,
+        ocr_backend=original_services.ocr_backend,
+        ocr_provider=FailingOcrProvider(),
+        chat_provider=original_services.chat_provider,
+        rerank_provider=original_services.rerank_provider,
+    )
+
+    try:
+        response = client.post(
+            f"/api/workspaces/{login['current_workspace']['id']}/documents/upload",
+            headers=headers,
+            files={"files": ("broken.png", b"\x89PNG\r\n\x1a\nbroken", "image/png")},
+        )
+    finally:
+        app.state.services = original_services
+
+    assert response.status_code == 202
+    payload = response.json()["documents"][0]
+    assert payload["status"] == "failed"
+    assert payload["metadata"]["ocr_used"] is True
+    assert payload["metadata"]["ocr_error"] == "ocr failed"

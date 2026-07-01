@@ -1,0 +1,616 @@
+<template>
+  <div class="dashboard">
+    <aside class="sidebar">
+      <div class="brand">
+        <p class="eyebrow">Workspace</p>
+        <h1>学习助手Agent</h1>
+        <p class="summary">围绕文档上传、解析、OCR、入库与来源定位的基础平台。</p>
+      </div>
+
+      <section class="panel">
+        <label class="panel-label">当前工作区</label>
+        <el-select
+          v-model="selectedWorkspaceId"
+          placeholder="选择工作区"
+          style="width: 100%"
+          @change="handleWorkspaceChange"
+        >
+          <el-option
+            v-for="workspace in workspaces"
+            :key="workspace.id"
+            :label="workspace.name"
+            :value="workspace.id"
+          />
+        </el-select>
+      </section>
+
+      <section class="panel">
+        <label class="panel-label">导入文档</label>
+        <el-upload action="" :http-request="uploadDocuments" multiple :show-file-list="false">
+          <el-button type="primary" class="upload-button">上传文档</el-button>
+        </el-upload>
+        <p class="panel-hint">首版支持 PDF、DOCX、TXT、MD 和扫描件 OCR。</p>
+      </section>
+
+      <section class="panel stats">
+        <div>
+          <span class="stats-label">文档数</span>
+          <strong>{{ documents.length }}</strong>
+        </div>
+        <div>
+          <span class="stats-label">处理中</span>
+          <strong>{{ processingCount }}</strong>
+        </div>
+      </section>
+    </aside>
+
+    <main class="content">
+      <header class="content-header">
+        <div>
+          <p class="eyebrow">Document Library</p>
+          <h2>文档库</h2>
+        </div>
+        <el-button plain @click="refreshDocuments" :loading="isLoadingDocuments">刷新状态</el-button>
+      </header>
+
+      <section class="table-shell">
+        <div v-if="isLoadingDocuments" class="loading-shell">
+          <el-skeleton :rows="6" animated />
+        </div>
+        <div v-else-if="documents.length === 0" class="empty-shell">
+          <el-empty description="当前工作区还没有文档，先上传一份资料试试。" />
+        </div>
+        <div v-else class="document-list">
+          <article
+            v-for="document in documents"
+            :key="document.id"
+            class="document-card"
+            @click="openDocumentDetail(document.id)"
+          >
+            <div class="document-card__header">
+              <div>
+                <h3>{{ document.filename }}</h3>
+                <p>{{ document.storage_path }}</p>
+              </div>
+              <span class="status-pill" :data-status="document.status">{{ statusLabel(document.status) }}</span>
+            </div>
+            <dl class="meta-grid">
+              <div>
+                <dt>类型</dt>
+                <dd>{{ document.file_extension.toUpperCase() }}</dd>
+              </div>
+              <div>
+                <dt>大小</dt>
+                <dd>{{ formatFileSize(document.file_size) }}</dd>
+              </div>
+              <div>
+                <dt>标签</dt>
+                <dd>{{ document.tags.length ? document.tags.join('、') : '未设置' }}</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <el-drawer v-model="isDetailOpen" size="42%" :with-header="false">
+      <div v-if="documentDetail" class="detail-panel">
+        <header class="detail-header">
+          <div>
+            <p class="eyebrow">Document Detail</p>
+            <h2>{{ documentDetail.filename }}</h2>
+            <p class="detail-path">{{ documentDetail.storage_path }}</p>
+          </div>
+          <span class="status-pill" :data-status="documentDetail.status">
+            {{ statusLabel(documentDetail.status) }}
+          </span>
+        </header>
+
+        <section class="detail-section">
+          <h3>文档属性</h3>
+          <div class="detail-grid">
+            <div>
+              <span>文档类型</span>
+              <strong>{{ documentDetail.document_kind }}</strong>
+            </div>
+            <div>
+              <span>OCR</span>
+              <strong>{{ documentDetail.ocr_required ? '需要触发' : '无需触发' }}</strong>
+            </div>
+            <div>
+              <span>页数</span>
+              <strong>{{ documentDetail.page_count || '未记录' }}</strong>
+            </div>
+            <div>
+              <span>Hash</span>
+              <strong>{{ documentDetail.file_hash }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="detail-section">
+          <h3>标签管理</h3>
+          <p class="section-hint">用英文逗号分隔多个标签，保存后会同步回 SQLite 元数据。</p>
+          <el-input v-model="tagDraft" placeholder="例如：study, chapter-1" />
+          <div class="tag-list">
+            <el-tag v-for="tag in documentDetail.tags" :key="tag" effect="plain">{{ tag }}</el-tag>
+          </div>
+        </section>
+
+        <section class="detail-section">
+          <h3>预览摘录</h3>
+          <pre class="excerpt">{{ documentDetail.preview_excerpt || '暂无可预览内容。' }}</pre>
+        </section>
+
+        <section
+          v-if="documentDetail.status === 'failed' && ocrErrorMessage"
+          class="detail-section"
+        >
+          <h3>失败信息</h3>
+          <p class="section-hint error-hint">{{ ocrErrorMessage }}</p>
+        </section>
+
+        <section class="detail-section">
+          <h3>章节定位</h3>
+          <div v-if="documentDetail.preview_sections.length" class="section-list">
+            <span v-for="section in documentDetail.preview_sections" :key="section" class="section-chip">
+              {{ section }}
+            </span>
+          </div>
+          <p v-else class="section-hint">当前文档还没有可展示的章节结构。</p>
+        </section>
+      </div>
+      <template #footer>
+        <div class="detail-footer">
+          <el-button @click="isDetailOpen = false">关闭</el-button>
+          <el-button type="primary" :loading="isSavingTags" @click="saveTags">保存标签</el-button>
+        </div>
+      </template>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import type { UploadRequestOptions } from 'element-plus'
+import { api, type DocumentDetail, type DocumentSummary, type Workspace } from '../api'
+import { useSessionStore } from '../stores/session'
+
+const session = useSessionStore()
+const workspaces = ref<Workspace[]>([])
+const documents = ref<DocumentSummary[]>([])
+const selectedWorkspaceId = ref<number | null>(null)
+const documentDetail = ref<DocumentDetail | null>(null)
+const isDetailOpen = ref(false)
+const isLoadingDocuments = ref(false)
+const isLoadingDetail = ref(false)
+const isSavingTags = ref(false)
+const tagDraft = ref('')
+
+const processingCount = computed(() =>
+  documents.value.filter((document) => document.status !== 'completed').length,
+)
+
+const ocrErrorMessage = computed(() => {
+  const metadata = documentDetail.value?.metadata
+  if (!metadata || typeof metadata !== 'object') return ''
+  const candidate = metadata.ocr_error
+  return typeof candidate === 'string' ? candidate : ''
+})
+
+function authHeader() {
+  return { Authorization: `Bearer ${session.accessToken}` }
+}
+
+function formatFileSize(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+function statusLabel(status: string) {
+  if (status === 'completed') return '已完成'
+  if (status === 'processing') return '处理中'
+  if (status === 'failed') return '失败'
+  return status
+}
+
+async function loadWorkspaces() {
+  const { data } = await api.get('/workspaces', { headers: authHeader() })
+  workspaces.value = data.items
+  selectedWorkspaceId.value = session.currentWorkspace?.id ?? data.items[0]?.id ?? null
+  session.currentWorkspace =
+    workspaces.value.find((item) => item.id === selectedWorkspaceId.value) ?? null
+}
+
+async function loadDocuments() {
+  if (!selectedWorkspaceId.value) {
+    documents.value = []
+    return
+  }
+  isLoadingDocuments.value = true
+  try {
+    const { data } = await api.get(`/workspaces/${selectedWorkspaceId.value}/documents`, {
+      headers: authHeader(),
+    })
+    documents.value = data.items
+  } finally {
+    isLoadingDocuments.value = false
+  }
+}
+
+async function refreshDocuments() {
+  await loadDocuments()
+}
+
+async function handleWorkspaceChange(workspaceId: number | null) {
+  session.currentWorkspace = workspaces.value.find((item) => item.id === workspaceId) ?? null
+  documentDetail.value = null
+  isDetailOpen.value = false
+  await loadDocuments()
+}
+
+async function openDocumentDetail(documentId: number) {
+  if (!selectedWorkspaceId.value) return
+  isLoadingDetail.value = true
+  try {
+    const { data } = await api.get(
+      `/workspaces/${selectedWorkspaceId.value}/documents/${documentId}`,
+      { headers: authHeader() },
+    )
+    documentDetail.value = data
+    tagDraft.value = data.tags.join(', ')
+    isDetailOpen.value = true
+  } finally {
+    isLoadingDetail.value = false
+  }
+}
+
+function parseTags(input: string) {
+  return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
+}
+
+async function saveTags() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+  isSavingTags.value = true
+  try {
+    const payload = { tags: parseTags(tagDraft.value) }
+    const { data } = await api.patch(
+      `/workspaces/${selectedWorkspaceId.value}/documents/${documentDetail.value.id}`,
+      payload,
+      { headers: authHeader() },
+    )
+    documentDetail.value = data
+    tagDraft.value = data.tags.join(', ')
+    documents.value = documents.value.map((document) =>
+      document.id === data.id ? { ...document, tags: data.tags, status: data.status } : document,
+    )
+  } finally {
+    isSavingTags.value = false
+  }
+}
+
+async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
+  if (!selectedWorkspaceId.value) return
+  const formData = new FormData()
+  formData.append('files', options.file)
+  await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/upload`, formData, {
+    headers: {
+      ...authHeader(),
+      'Content-Type': 'multipart/form-data',
+    },
+  })
+  await loadDocuments()
+}
+
+onMounted(async () => {
+  await loadWorkspaces()
+  await loadDocuments()
+})
+
+defineExpose({
+  documents,
+  documentDetail,
+  tagDraft,
+  loadDocuments,
+  openDocumentDetail,
+  refreshDocuments,
+  saveTags,
+  uploadDocuments,
+})
+</script>
+
+<style scoped>
+.dashboard {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  background:
+    radial-gradient(circle at top left, rgba(14, 165, 233, 0.12), transparent 24%),
+    linear-gradient(135deg, #ecfeff, #f8fafc 38%, #eef2ff);
+  color: #0f172a;
+}
+
+.sidebar {
+  padding: 32px 28px;
+  background: linear-gradient(180deg, #082f49, #0f172a 62%, #111827);
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.brand h1,
+.content-header h2,
+.detail-header h2 {
+  margin: 0;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 12px;
+  color: #38bdf8;
+}
+
+.summary,
+.panel-hint,
+.detail-path,
+.section-hint {
+  margin: 0;
+  color: #94a3b8;
+  line-height: 1.6;
+}
+
+.panel {
+  padding: 18px;
+  border-radius: 22px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  backdrop-filter: blur(18px);
+}
+
+.panel-label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: #cbd5e1;
+}
+
+.upload-button {
+  width: 100%;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stats-label {
+  display: block;
+  font-size: 12px;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.stats strong {
+  font-size: 28px;
+}
+
+.content {
+  padding: 36px;
+}
+
+.content-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.table-shell {
+  min-height: 520px;
+  border-radius: 28px;
+  padding: 24px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
+}
+
+.loading-shell,
+.empty-shell {
+  min-height: 420px;
+  display: grid;
+  place-items: center;
+}
+
+.document-list {
+  display: grid;
+  gap: 16px;
+}
+
+.document-card {
+  padding: 20px;
+  border-radius: 22px;
+  border: 1px solid #e2e8f0;
+  background: linear-gradient(180deg, #ffffff, #f8fafc);
+  cursor: pointer;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.document-card:hover {
+  transform: translateY(-2px);
+  border-color: #7dd3fc;
+  box-shadow: 0 18px 42px rgba(14, 165, 233, 0.12);
+}
+
+.document-card__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.document-card__header h3 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+
+.document-card__header p {
+  margin: 0;
+  color: #64748b;
+  word-break: break-all;
+}
+
+.status-pill {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-pill[data-status='completed'] {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-pill[data-status='processing'] {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.status-pill[data-status='failed'] {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+
+.meta-grid dt,
+.detail-grid span {
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.meta-grid dd,
+.detail-grid strong {
+  margin: 0;
+  font-weight: 600;
+}
+
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detail-section h3 {
+  margin: 0 0 10px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.detail-grid > div,
+.tag-list,
+.section-list,
+.excerpt {
+  border-radius: 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.detail-grid > div {
+  padding: 14px;
+}
+
+.section-hint,
+.section-list,
+.tag-list {
+  margin-top: 12px;
+}
+
+.tag-list,
+.section-list {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px;
+}
+
+.section-chip {
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.excerpt {
+  margin: 0;
+  padding: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  line-height: 1.6;
+}
+
+.section-hint {
+  padding: 16px;
+  border-radius: 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.error-hint {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.detail-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+@media (max-width: 1100px) {
+  .dashboard {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar,
+  .content {
+    padding: 24px;
+  }
+
+  .meta-grid,
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

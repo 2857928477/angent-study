@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from backend.app.core.config import Settings, RuntimePaths, build_runtime_paths
+from backend.app.core.config import RuntimePaths, Settings, build_runtime_paths
 
 
 def test_build_runtime_paths_uses_data_dir(tmp_path: Path) -> None:

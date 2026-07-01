@@ -1,0 +1,36 @@
+import axios from 'axios'
+
+export const api = axios.create({
+  baseURL: '/api',
+})
+
+export type Workspace = {
+  id: number
+  name: string
+  owner_user_id: number
+}
+
+export type DocumentSummary = {
+  id: number
+  workspace_id: number
+  owner_user_id: number
+  filename: string
+  file_extension: string
+  file_hash: string
+  storage_path: string
+  mime_type: string
+  page_count: number
+  file_size: number
+  status: string
+  tags: string[]
+  metadata: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export type DocumentDetail = DocumentSummary & {
+  document_kind: string
+  ocr_required: boolean
+  preview_excerpt: string
+  preview_sections: string[]
+}

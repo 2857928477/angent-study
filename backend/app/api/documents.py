@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+from sqlmodel import Session
+
+from backend.app.api.deps import require_current_user
+from backend.app.schemas.document import (
+    DocumentListResponse,
+    DocumentPreviewResponse,
+    DocumentResponse,
+    DocumentUpdateRequest,
+)
+from backend.app.services.documents_detail import build_document_preview, get_document_with_access, update_document_tags
+from backend.app.services.documents import create_document_record, list_documents
+from backend.app.services.pipeline import DocumentProcessingPipeline
+from backend.app.services.workspaces import get_workspace_for_owner
+
+router = APIRouter()
+
+
+def _document_payload(document) -> DocumentResponse:
+    return DocumentResponse(
+        id=document.id,
+        workspace_id=document.workspace_id,
+        owner_user_id=document.owner_user_id,
+        filename=document.filename,
+        file_extension=document.file_extension,
+        file_hash=document.file_hash,
+        storage_path=document.storage_path,
+        mime_type=document.mime_type,
+        page_count=document.page_count,
+        file_size=document.file_size,
+        status=document.status.value if hasattr(document.status, "value") else str(document.status),
+        tags=document.tags,
+        metadata=document.extra_metadata,
+        created_at=document.created_at,
+        updated_at=document.updated_at,
+    )
+
+
+def _preview_payload(document, *, base_dir) -> DocumentPreviewResponse:
+    preview = build_document_preview(document, base_dir=base_dir)
+    return DocumentPreviewResponse(**_document_payload(document).model_dump(), **preview)
+
+
+@router.get("/workspaces/{workspace_id}/documents", response_model=DocumentListResponse)
+def get_workspace_documents(workspace_id: int, request: Request) -> DocumentListResponse:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        documents = list_documents(session, workspace_id=workspace.id)
+        return DocumentListResponse(items=[_document_payload(item) for item in documents])
+
+
+@router.get("/workspaces/{workspace_id}/documents/{document_id}", response_model=DocumentPreviewResponse)
+def get_workspace_document(workspace_id: int, document_id: int, request: Request) -> DocumentPreviewResponse:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        document = get_document_with_access(session, document_id=document_id, workspace_id=workspace.id)
+        if document is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
+
+
+@router.patch("/workspaces/{workspace_id}/documents/{document_id}", response_model=DocumentPreviewResponse)
+def update_workspace_document(
+    workspace_id: int,
+    document_id: int,
+    request: Request,
+    payload: DocumentUpdateRequest,
+) -> DocumentPreviewResponse:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        document = get_document_with_access(session, document_id=document_id, workspace_id=workspace.id)
+        if document is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        document = update_document_tags(session, document=document, tags=payload.tags)
+        return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
+
+
+@router.post("/workspaces/{workspace_id}/documents/upload", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
+async def upload_documents(workspace_id: int, request: Request, files: list[UploadFile] = File(...)) -> dict:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        services = request.app.state.services
+        pipeline = DocumentProcessingPipeline(
+            extractor=services.extractor,
+            embedder=services.embedder,
+            vector_index=services.vector_index,
+            ocr_provider=services.ocr_provider,
+        )
+        documents = []
+        for upload in files:
+            content = await upload.read()
+            document = create_document_record(
+                session,
+                workspace_id=workspace.id,
+                owner_user_id=user.id,
+                filename=upload.filename,
+                content=content,
+                base_dir=request.app.state.settings.data_dir,
+                mime_type=upload.content_type or "",
+            )
+            pipeline.process_document(session, document_id=document.id, base_dir=request.app.state.settings.data_dir)
+            session.refresh(document)
+            documents.append(_preview_payload(document, base_dir=request.app.state.settings.data_dir).model_dump())
+        return {"documents": documents}
