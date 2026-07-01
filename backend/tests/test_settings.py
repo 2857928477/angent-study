@@ -19,3 +19,9 @@ def test_settings_exposes_default_workspace_name(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path)
 
     assert settings.default_workspace_name == "默认工作区"
+
+
+def test_settings_default_to_deepseek_openai_compatible_base_url(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+
+    assert settings.openai_base_url == "https://api.deepseek.com"

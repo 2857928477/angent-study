@@ -17,9 +17,13 @@ class Settings(BaseSettings):
     initial_admin_email: str = "admin@example.com"
     initial_admin_password: str = "Password123!"
     openai_api_key: str = ""
+    openai_base_url: str = "https://api.deepseek.com"
     embedding_provider: Literal["hash", "openai"] = "hash"
     chat_provider: Literal["placeholder", "openai"] = "placeholder"
     rerank_provider: Literal["placeholder", "openai"] = "placeholder"
+    openai_chat_model: str = "deepseek-v4-flash"
+    openai_embedding_model: str = "text-embedding-3-small"
+    openai_rerank_model: str = "deepseek-v4-flash"
     vector_store_backend: Literal["memory", "chroma"] = "memory"
     ocr_enabled: bool = True
     ocr_language: str = "ch"
