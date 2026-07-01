@@ -1,0 +1,11 @@
+.worktrees/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.sqlite3
+data/
+node_modules/
+dist/
+backend/.venv/
+frontend/.venv/
