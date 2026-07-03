@@ -157,6 +157,34 @@ def mark_document_for_reindex(session: Session, *, document: Document) -> Docume
     return document
 
 
+def rename_document_record(session: Session, *, document: Document, filename: str, base_dir: Path) -> Document:
+    sanitized = Path(filename).name.strip()
+    if not sanitized:
+        raise ValueError("Filename is required")
+
+    new_extension = Path(sanitized).suffix.lower().lstrip(".")
+    if new_extension != document.file_extension:
+        raise ValueError("File extension cannot change during rename")
+
+    existing = _get_document_by_filename(session, workspace_id=document.workspace_id, filename=sanitized)
+    if existing is not None and existing.id != document.id:
+        raise FileExistsError("A document with this filename already exists")
+
+    current_storage_path = _resolve_document_storage_path(base_dir, document.storage_path)
+    next_storage_rel_path = build_document_storage_path(
+        workspace_id=str(document.workspace_id),
+        document_id=str(document.id),
+        filename=sanitized,
+    )
+    next_storage_path = ensure_document_storage_root(base_dir, next_storage_rel_path)
+    if current_storage_path != next_storage_path:
+        current_storage_path.replace(next_storage_path)
+
+    document.filename = sanitized
+    document.storage_path = str(next_storage_rel_path).replace("\\", "/")
+    return mark_document_for_reindex(session, document=document)
+
+
 def delete_document_record(session: Session, *, document: Document, base_dir: Path, vector_index) -> None:
     vector_index.delete_document(workspace_id=document.workspace_id, document_id=document.id)
 

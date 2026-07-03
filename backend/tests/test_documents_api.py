@@ -242,6 +242,55 @@ def test_reindex_document_restores_search_hits_from_stored_file(client):
     assert search_after.json()["items"]
 
 
+def test_rename_document_moves_storage_and_refreshes_search_metadata(client):
+    from pathlib import Path
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    upload = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval citation path", "text/plain")},
+    )
+    document = upload.json()["documents"][0]
+    old_storage_path = Path(client.app.state.settings.data_dir) / document["storage_path"]
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}/rename",
+        headers=headers,
+        json={"filename": "renamed-notes.txt"},
+    )
+    detail_after = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+    )
+    search_after = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "citation"},
+    )
+
+    new_storage_path = Path(client.app.state.settings.data_dir) / "workspaces/1/documents/1/original/renamed-notes.txt"
+
+    assert response.status_code == 202
+    assert response.json()["filename"] == "renamed-notes.txt"
+    assert response.json()["status"] == "pending"
+    assert detail_after.status_code == 200
+    assert detail_after.json()["filename"] == "renamed-notes.txt"
+    assert detail_after.json()["status"] == "completed"
+    assert search_after.status_code == 200
+    assert search_after.json()["items"]
+    assert search_after.json()["items"][0]["filename"] == "renamed-notes.txt"
+    assert search_after.json()["items"][0]["metadata"]["document_path"].endswith("renamed-notes.txt")
+    assert not old_storage_path.exists()
+    assert new_storage_path.exists()
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 

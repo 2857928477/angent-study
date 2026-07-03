@@ -142,6 +142,12 @@
         </section>
 
         <section class="detail-section">
+          <h3>文档名称</h3>
+          <p class="section-hint">保留原始扩展名，只更新文档名称并自动重建索引。</p>
+          <el-input v-model="filenameDraft" placeholder="例如：chapter-1-notes.md" />
+        </section>
+
+        <section class="detail-section">
           <h3>标签管理</h3>
           <p class="section-hint">用英文逗号分隔多个标签，保存后会同步回 SQLite 元数据。</p>
           <el-input v-model="tagDraft" placeholder="例如：study, chapter-1" />
@@ -175,6 +181,9 @@
       </div>
       <template #footer>
         <div class="detail-footer">
+          <el-button type="primary" plain :loading="isRenamingDocument" @click="renameDocument">
+            重命名文档
+          </el-button>
           <el-button type="warning" plain :loading="isReindexingDocument" @click="reindexDocument">
             重建索引
           </el-button>
@@ -206,8 +215,10 @@ const isDetailOpen = ref(false)
 const isLoadingDocuments = ref(false)
 const isLoadingDetail = ref(false)
 const isSavingTags = ref(false)
+const isRenamingDocument = ref(false)
 const isReindexingDocument = ref(false)
 const isDeletingDocument = ref(false)
+const filenameDraft = ref('')
 const tagDraft = ref('')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
@@ -290,6 +301,21 @@ function syncStatusPolling() {
   }, STATUS_POLL_MS)
 }
 
+function syncDocumentSummary(data: DocumentDetail) {
+  documents.value = documents.value.map((document) =>
+    document.id === data.id
+      ? {
+          ...document,
+          filename: data.filename,
+          file_extension: data.file_extension,
+          storage_path: data.storage_path,
+          status: data.status,
+          tags: data.tags,
+        }
+      : document,
+  )
+}
+
 async function loadWorkspaces() {
   const { data } = await api.get('/workspaces', { headers: authHeader() })
   workspaces.value = data.items
@@ -330,6 +356,7 @@ async function loadDocumentDetail(
       { headers: authHeader() },
     )
     documentDetail.value = data
+    filenameDraft.value = data.filename
     tagDraft.value = data.tags.join(', ')
     if (open) {
       isDetailOpen.value = true
@@ -351,6 +378,8 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   session.currentWorkspace = workspaces.value.find((item) => item.id === workspaceId) ?? null
   clearStatusPolling()
   documentDetail.value = null
+  filenameDraft.value = ''
+  tagDraft.value = ''
   isDetailOpen.value = false
   await loadDocuments()
 }
@@ -375,12 +404,33 @@ async function saveTags() {
       { headers: authHeader() },
     )
     documentDetail.value = data
+    filenameDraft.value = data.filename
     tagDraft.value = data.tags.join(', ')
-    documents.value = documents.value.map((document) =>
-      document.id === data.id ? { ...document, tags: data.tags, status: data.status } : document,
-    )
+    syncDocumentSummary(data)
   } finally {
     isSavingTags.value = false
+    syncStatusPolling()
+  }
+}
+
+async function renameDocument() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+
+  isRenamingDocument.value = true
+  try {
+    const { data } = await api.post(
+      `/workspaces/${selectedWorkspaceId.value}/documents/${documentDetail.value.id}/rename`,
+      { filename: filenameDraft.value.trim() },
+      {
+        headers: authHeader(),
+      },
+    )
+    documentDetail.value = data
+    filenameDraft.value = data.filename
+    tagDraft.value = data.tags.join(', ')
+    syncDocumentSummary(data)
+  } finally {
+    isRenamingDocument.value = false
     syncStatusPolling()
   }
 }
@@ -396,6 +446,8 @@ async function deleteDocument() {
     })
     documents.value = documents.value.filter((document) => document.id !== documentId)
     documentDetail.value = null
+    filenameDraft.value = ''
+    tagDraft.value = ''
     isDetailOpen.value = false
   } finally {
     isDeletingDocument.value = false
@@ -416,10 +468,9 @@ async function reindexDocument() {
       },
     )
     documentDetail.value = data
+    filenameDraft.value = data.filename
     tagDraft.value = data.tags.join(', ')
-    documents.value = documents.value.map((document) =>
-      document.id === data.id ? { ...document, status: data.status } : document,
-    )
+    syncDocumentSummary(data)
   } finally {
     isReindexingDocument.value = false
     syncStatusPolling()
@@ -474,6 +525,8 @@ watch(isDetailOpen, (open) => {
     return
   }
   documentDetail.value = null
+  filenameDraft.value = ''
+  tagDraft.value = ''
   syncStatusPolling()
 })
 
@@ -481,11 +534,13 @@ defineExpose({
   documents,
   documentDetail,
   filteredDocuments,
+  filenameDraft,
   isDetailOpen,
   searchKeyword,
   statusFilter,
   tagDraft,
   deleteDocument,
+  renameDocument,
   reindexDocument,
   loadDocuments,
   openDocumentDetail,
@@ -778,6 +833,7 @@ defineExpose({
   display: flex;
   justify-content: flex-end;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 1100px) {

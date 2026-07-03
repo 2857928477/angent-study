@@ -52,3 +52,7 @@ class DocumentPreviewResponse(BaseModel):
 
 class DocumentUpdateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
+
+
+class DocumentRenameRequest(BaseModel):
+    filename: str = Field(min_length=1)

@@ -416,3 +416,59 @@ test('reindexes current document and updates status to pending', async () => {
   expect((wrapper.vm as any).documentDetail.status).toBe('pending')
   expect((wrapper.vm as any).documents[0].status).toBe('pending')
 })
+
+test('renames current document and updates filename to pending result', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nOverview',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      ...createDocumentSummary({
+        filename: 'renamed-notes.md',
+        storage_path: 'workspaces/1/documents/9/original/renamed-notes.md',
+        status: 'pending',
+      }),
+      document_kind: 'text',
+      ocr_required: false,
+      preview_excerpt: '# Chapter 1\nOverview',
+      preview_sections: ['Chapter 1'],
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  ;(wrapper.vm as any).filenameDraft = 'renamed-notes.md'
+  await (wrapper.vm as any).renameDocument()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/documents/9/rename',
+    { filename: 'renamed-notes.md' },
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).documentDetail.filename).toBe('renamed-notes.md')
+  expect((wrapper.vm as any).documents[0].filename).toBe('renamed-notes.md')
+  expect((wrapper.vm as any).documents[0].status).toBe('pending')
+})

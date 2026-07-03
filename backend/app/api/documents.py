@@ -8,6 +8,7 @@ from backend.app.models.document import DocumentStatus
 from backend.app.schemas.document import (
     DocumentListResponse,
     DocumentPreviewResponse,
+    DocumentRenameRequest,
     DocumentResponse,
     DocumentUpdateRequest,
 )
@@ -17,6 +18,7 @@ from backend.app.services.documents import (
     delete_document_record,
     list_documents,
     mark_document_for_reindex,
+    rename_document_record,
 )
 from backend.app.services.workspaces import get_workspace_for_owner
 from backend.app.workers.document_jobs import run_document_job
@@ -139,6 +141,49 @@ def reindex_workspace_document(
                 document_id=document.id,
                 base_dir=request.app.state.settings.data_dir,
             )
+        return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/documents/{document_id}/rename",
+    response_model=DocumentPreviewResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def rename_workspace_document(
+    workspace_id: int,
+    document_id: int,
+    request: Request,
+    payload: DocumentRenameRequest,
+    background_tasks: BackgroundTasks,
+) -> DocumentPreviewResponse:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        document = get_document_with_access(session, document_id=document_id, workspace_id=workspace.id)
+        if document is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        if document.status in {DocumentStatus.pending, DocumentStatus.processing}:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document is currently processing")
+        try:
+            document = rename_document_record(
+                session,
+                document=document,
+                filename=payload.filename,
+                base_dir=request.app.state.settings.data_dir,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        except FileExistsError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        background_tasks.add_task(
+            run_document_job,
+            request.app.state.engine,
+            services=request.app.state.services,
+            document_id=document.id,
+            base_dir=request.app.state.settings.data_dir,
+        )
         return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
 
 
