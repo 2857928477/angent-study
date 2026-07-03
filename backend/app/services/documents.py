@@ -143,6 +143,20 @@ def list_documents(session: Session, *, workspace_id: int) -> list[Document]:
     return list(session.exec(statement).all())
 
 
+def mark_document_for_reindex(session: Session, *, document: Document) -> Document:
+    metadata = dict(document.extra_metadata)
+    metadata.pop("ocr_error", None)
+    metadata.pop("ocr_used", None)
+    metadata.pop("extracted_text", None)
+    document.extra_metadata = metadata
+    document.status = DocumentStatus.pending
+    document.updated_at = datetime.now(timezone.utc)
+    session.add(document)
+    session.commit()
+    session.refresh(document)
+    return document
+
+
 def delete_document_record(session: Session, *, document: Document, base_dir: Path, vector_index) -> None:
     vector_index.delete_document(workspace_id=document.workspace_id, document_id=document.id)
 

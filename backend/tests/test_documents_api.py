@@ -187,6 +187,61 @@ def test_delete_document_removes_detail_storage_and_search_hits(client):
     assert not storage_path.exists()
 
 
+def test_reindex_document_restores_search_hits_from_stored_file(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    upload = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"semantic retrieval pipeline", "text/plain")},
+    )
+    document = upload.json()["documents"][0]
+    document_id = document["id"]
+
+    detail_before = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document_id}",
+        headers=headers,
+    )
+    client.app.state.services.vector_index.delete_document(
+        workspace_id=workspace_id,
+        document_id=document_id,
+    )
+    search_without_index = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval"},
+    )
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/{document_id}/reindex",
+        headers=headers,
+    )
+    detail_after = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document_id}",
+        headers=headers,
+    )
+    search_after = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval"},
+    )
+
+    assert detail_before.status_code == 200
+    assert search_without_index.status_code == 200
+    assert search_without_index.json()["items"] == []
+    assert response.status_code == 202
+    assert response.json()["status"] == "pending"
+    assert detail_after.status_code == 200
+    assert detail_after.json()["status"] == "completed"
+    assert search_after.status_code == 200
+    assert search_after.json()["items"]
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 

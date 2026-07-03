@@ -175,6 +175,9 @@
       </div>
       <template #footer>
         <div class="detail-footer">
+          <el-button type="warning" plain :loading="isReindexingDocument" @click="reindexDocument">
+            重建索引
+          </el-button>
           <el-button type="danger" plain :loading="isDeletingDocument" @click="deleteDocument">
             删除文档
           </el-button>
@@ -203,6 +206,7 @@ const isDetailOpen = ref(false)
 const isLoadingDocuments = ref(false)
 const isLoadingDetail = ref(false)
 const isSavingTags = ref(false)
+const isReindexingDocument = ref(false)
 const isDeletingDocument = ref(false)
 const tagDraft = ref('')
 const statusPollTimer = ref<number | null>(null)
@@ -399,6 +403,29 @@ async function deleteDocument() {
   }
 }
 
+async function reindexDocument() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+
+  isReindexingDocument.value = true
+  try {
+    const { data } = await api.post(
+      `/workspaces/${selectedWorkspaceId.value}/documents/${documentDetail.value.id}/reindex`,
+      undefined,
+      {
+        headers: authHeader(),
+      },
+    )
+    documentDetail.value = data
+    tagDraft.value = data.tags.join(', ')
+    documents.value = documents.value.map((document) =>
+      document.id === data.id ? { ...document, status: data.status } : document,
+    )
+  } finally {
+    isReindexingDocument.value = false
+    syncStatusPolling()
+  }
+}
+
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
 
@@ -459,6 +486,7 @@ defineExpose({
   statusFilter,
   tagDraft,
   deleteDocument,
+  reindexDocument,
   loadDocuments,
   openDocumentDetail,
   refreshDocuments,

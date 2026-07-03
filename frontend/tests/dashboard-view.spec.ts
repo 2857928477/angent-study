@@ -366,3 +366,53 @@ test('deletes current document and closes detail drawer', async () => {
   expect((wrapper.vm as any).documentDetail).toBeNull()
   expect((wrapper.vm as any).isDetailOpen).toBe(false)
 })
+
+test('reindexes current document and updates status to pending', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nOverview',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      ...createDocumentSummary({ status: 'pending' }),
+      document_kind: 'text',
+      ocr_required: false,
+      preview_excerpt: '# Chapter 1\nOverview',
+      preview_sections: ['Chapter 1'],
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  await (wrapper.vm as any).reindexDocument()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/documents/9/reindex',
+    undefined,
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).documentDetail.status).toBe('pending')
+  expect((wrapper.vm as any).documents[0].status).toBe('pending')
+})
