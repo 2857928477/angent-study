@@ -31,6 +31,29 @@ def test_in_memory_vector_index_ranks_matching_chunk_first() -> None:
     assert results[0].document_id == 1
 
 
+def test_in_memory_vector_index_deletes_chunks_for_document() -> None:
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = InMemoryVectorIndex()
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="machine learning notes",
+                embedding=embedder.embed_text("machine learning notes"),
+                metadata={},
+            )
+        ],
+    )
+
+    index.delete_document(workspace_id=1, document_id=1)
+    results = index.search(workspace_id=1, query_embedding=embedder.embed_text("learning"), top_k=1)
+
+    assert results == []
+
+
 def test_chroma_vector_index_persists_across_instances_and_releases_files(tmp_path) -> None:
     persist_dir = tmp_path / "chroma"
     embedder = HashEmbeddingProvider(dimension=8)
@@ -58,4 +81,32 @@ def test_chroma_vector_index_persists_across_instances_and_releases_files(tmp_pa
     shutil.rmtree(persist_dir)
 
     assert results[0].document_id == 1
+    assert not persist_dir.exists()
+
+
+def test_chroma_vector_index_deletes_chunks_for_document(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="machine learning notes",
+                embedding=embedder.embed_text("machine learning notes"),
+                metadata={"document_path": "workspace-1/notes.md"},
+            )
+        ],
+    )
+
+    index.delete_document(workspace_id=1, document_id=1)
+    results = index.search(workspace_id=1, query_embedding=embedder.embed_text("learning"), top_k=1)
+    index.close()
+
+    shutil.rmtree(persist_dir)
+
+    assert results == []
     assert not persist_dir.exists()

@@ -37,6 +37,13 @@ class InMemoryVectorIndex:
             existing[chunk.chunk_id] = chunk
         self._chunks[workspace_id] = list(existing.values())
 
+    def delete_document(self, *, workspace_id: int, document_id: int) -> None:
+        self._chunks[workspace_id] = [
+            chunk
+            for chunk in self._chunks.get(workspace_id, [])
+            if chunk.document_id != document_id
+        ]
+
     def search(self, *, workspace_id: int, query_embedding: list[float], top_k: int = 3) -> list[SearchResult]:
         candidates = self._chunks.get(workspace_id, [])
         ranked = [
@@ -85,6 +92,10 @@ class ChromaVectorIndex:
                 for chunk in chunks
             ],
         )
+
+    def delete_document(self, *, workspace_id: int, document_id: int) -> None:
+        collection = self._collection(workspace_id)
+        collection.delete(where={"document_id": document_id})
 
     def search(self, *, workspace_id: int, query_embedding: list[float], top_k: int = 3) -> list[SearchResult]:
         collection = self._collection(workspace_id)

@@ -88,6 +88,45 @@ def test_upload_duplicate_file_returns_same_document_id(client):
     assert first.json()["documents"][0]["file_hash"] == second.json()["documents"][0]["file_hash"]
 
 
+def test_upload_same_filename_with_new_content_updates_existing_document(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    first = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"first version about vectors", "text/plain")},
+    )
+    second = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"second version about retrieval", "text/plain")},
+    )
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert second.json()["documents"][0]["id"] == first.json()["documents"][0]["id"]
+    assert second.json()["documents"][0]["file_hash"] != first.json()["documents"][0]["file_hash"]
+
+    detail = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{second.json()['documents'][0]['id']}",
+        headers=headers,
+    )
+    listing = client.get(
+        f"/api/workspaces/{workspace_id}/documents",
+        headers=headers,
+    )
+
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "completed"
+    assert "second version about retrieval" in detail.json()["preview_excerpt"]
+    assert len(listing.json()["items"]) == 1
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 

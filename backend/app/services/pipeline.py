@@ -51,6 +51,7 @@ class DocumentProcessingPipeline:
         file_path = base_dir / document.storage_path
         file_bytes = file_path.read_bytes()
         document_kind = classify_document_kind(document.filename, file_bytes, mime_type=document.mime_type)
+        self.vector_index.delete_document(workspace_id=document.workspace_id, document_id=document.id)
 
         try:
             extracted = self._extract_document_text(file_path, mime_type=document.mime_type, document_kind=document_kind)

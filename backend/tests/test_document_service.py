@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
-from backend.app.models.document import Document
+from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.bootstrap import bootstrap_initial_data
 from backend.app.services.documents import create_document_record
 
@@ -60,4 +60,49 @@ def test_create_document_record_reuses_duplicate_hash_in_same_workspace(tmp_path
         documents = session.exec(select(Document)).all()
 
         assert first.id == second.id
+        assert len(documents) == 1
+
+
+def test_create_document_record_updates_existing_filename_with_new_content(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        first = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"first version",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        first_hash = first.file_hash
+        first.status = DocumentStatus.completed
+        first.extra_metadata = {"extracted_text": "first version", "ocr_error": None}
+        session.add(first)
+        session.commit()
+        session.refresh(first)
+
+        updated = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"second version",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+
+        documents = session.exec(select(Document)).all()
+        stored = settings.data_dir / updated.storage_path
+
+        assert updated.id == first.id
+        assert updated.file_hash != first_hash
+        assert updated.file_size == len(b"second version")
+        assert updated.status == DocumentStatus.pending
+        assert updated.extra_metadata == {}
+        assert stored.read_bytes() == b"second version"
         assert len(documents) == 1

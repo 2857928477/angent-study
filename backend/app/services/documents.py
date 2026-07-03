@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlmodel import Session, select
@@ -19,6 +20,61 @@ def ensure_document_storage_root(base_dir: Path, storage_path: Path) -> Path:
     return full_path
 
 
+def _get_document_by_hash(session: Session, *, workspace_id: int, file_hash: str) -> Document | None:
+    return session.exec(
+        select(Document).where(
+            Document.workspace_id == workspace_id,
+            Document.file_hash == file_hash,
+        )
+    ).first()
+
+
+def _get_document_by_filename(session: Session, *, workspace_id: int, filename: str) -> Document | None:
+    statement = (
+        select(Document)
+        .where(
+            Document.workspace_id == workspace_id,
+            Document.filename == filename,
+        )
+        .order_by(Document.id.desc())
+    )
+    return session.exec(statement).first()
+
+
+def _reset_existing_document(
+    session: Session,
+    *,
+    document: Document,
+    filename: str,
+    content: bytes,
+    base_dir: Path,
+    mime_type: str,
+    file_hash: str,
+) -> Document:
+    storage_rel_path = Path(document.storage_path) if document.storage_path else build_document_storage_path(
+        workspace_id=str(document.workspace_id),
+        document_id=str(document.id),
+        filename=filename,
+    )
+    storage_path = ensure_document_storage_root(base_dir, storage_rel_path)
+    storage_path.write_bytes(content)
+
+    document.filename = filename
+    document.file_extension = Path(filename).suffix.lower().lstrip(".")
+    document.file_hash = file_hash
+    document.storage_path = str(storage_rel_path).replace("\\", "/")
+    document.mime_type = mime_type
+    document.file_size = len(content)
+    document.page_count = 0
+    document.status = DocumentStatus.pending
+    document.extra_metadata = {}
+    document.updated_at = datetime.now(timezone.utc)
+    session.add(document)
+    session.commit()
+    session.refresh(document)
+    return document
+
+
 def create_document_record(
     session: Session,
     *,
@@ -30,14 +86,21 @@ def create_document_record(
     mime_type: str = "",
 ) -> Document:
     file_hash = calculate_file_hash(content)
-    existing = session.exec(
-        select(Document).where(
-            Document.workspace_id == workspace_id,
-            Document.file_hash == file_hash,
-        )
-    ).first()
+    existing = _get_document_by_hash(session, workspace_id=workspace_id, file_hash=file_hash)
     if existing is not None:
         return existing
+
+    existing_by_name = _get_document_by_filename(session, workspace_id=workspace_id, filename=filename)
+    if existing_by_name is not None:
+        return _reset_existing_document(
+            session,
+            document=existing_by_name,
+            filename=filename,
+            content=content,
+            base_dir=base_dir,
+            mime_type=mime_type,
+            file_hash=file_hash,
+        )
 
     document = Document(
         workspace_id=workspace_id,
