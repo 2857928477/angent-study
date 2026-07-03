@@ -25,6 +25,8 @@ If `OPENAI_API_KEY` is empty, the backend keeps running with local fallback prov
 
 Vector index storage defaults to persistent Chroma. The backend stores SQLite facts under `data/learning_assistant.sqlite3` and Chroma index data under `data/chroma`. To override this during local debugging, set `VECTOR_STORE_BACKEND=memory`.
 
+Document uploads now return a `pending` record first, then finish parsing/OCR/indexing through the minimal background worker path in `backend/app/workers/document_jobs.py`. Follow-up document list/detail requests reflect the processed status.
+
 ## Frontend
 
 ```bash

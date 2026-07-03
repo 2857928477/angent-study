@@ -11,11 +11,12 @@ from backend.app.services.bootstrap import bootstrap_initial_data
 from backend.app.services.documents import create_document_record
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.extractors import PlainTextExtractor
+from backend.app.services.runtime import build_runtime_services
 from backend.app.services import ocr as ocr_module
 from backend.app.services.ocr import PaddleOcrProvider
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.vector_index import InMemoryVectorIndex
-from backend.app.workers.document_jobs import process_document_job
+from backend.app.workers.document_jobs import process_document_job, run_document_job
 
 
 class StubExtractor:
@@ -394,3 +395,35 @@ def test_document_processing_pipeline_marks_failed_when_ocr_errors(tmp_path: Pat
     assert refreshed.status == DocumentStatus.failed
     assert refreshed.extra_metadata["ocr_used"] is True
     assert refreshed.extra_metadata["ocr_error"] == "ocr failed"
+
+
+def test_run_document_job_processes_pending_document_with_fresh_session(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 3\nBackground workers matter",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+
+    run_document_job(
+        engine,
+        services=services,
+        document_id=document.id,
+        base_dir=settings.data_dir,
+    )
+
+    with Session(engine) as session:
+        refreshed = session.get(Document, document.id)
+
+    assert refreshed.status == DocumentStatus.completed
+    assert refreshed.extra_metadata["extracted_text"].startswith("Chapter 3")

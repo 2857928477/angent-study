@@ -1,4 +1,4 @@
-def test_upload_document_creates_metadata_and_processes_document(client):
+def test_upload_document_creates_metadata_and_enqueues_processing(client):
     login = client.post(
         "/api/auth/login",
         json={"email": "admin@example.com", "password": "Password123!"},
@@ -14,9 +14,16 @@ def test_upload_document_creates_metadata_and_processes_document(client):
     assert response.status_code == 202
     payload = response.json()
     assert payload["documents"][0]["filename"] == "notes.txt"
-    assert payload["documents"][0]["status"] == "completed"
+    assert payload["documents"][0]["status"] == "pending"
     assert payload["documents"][0]["file_hash"]
-    assert "Chapter 1" in payload["documents"][0]["preview_excerpt"]
+
+    detail = client.get(
+        f"/api/workspaces/{login['current_workspace']['id']}/documents/{payload['documents'][0]['id']}",
+        headers=headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "completed"
+    assert "Chapter 1" in detail.json()["preview_excerpt"]
 
 
 def test_workspace_document_list_isolated_by_owner(client):
@@ -81,7 +88,7 @@ def test_upload_duplicate_file_returns_same_document_id(client):
     assert first.json()["documents"][0]["file_hash"] == second.json()["documents"][0]["file_hash"]
 
 
-def test_upload_image_document_records_failed_ocr_error(client, monkeypatch):
+def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 
     class FailingOcrProvider:
@@ -118,6 +125,13 @@ def test_upload_image_document_records_failed_ocr_error(client, monkeypatch):
 
     assert response.status_code == 202
     payload = response.json()["documents"][0]
-    assert payload["status"] == "failed"
-    assert payload["metadata"]["ocr_used"] is True
-    assert payload["metadata"]["ocr_error"] == "ocr failed"
+    assert payload["status"] == "pending"
+
+    detail = client.get(
+        f"/api/workspaces/{login['current_workspace']['id']}/documents/{payload['id']}",
+        headers=headers,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "failed"
+    assert detail.json()["metadata"]["ocr_used"] is True
+    assert detail.json()["metadata"]["ocr_error"] == "ocr failed"

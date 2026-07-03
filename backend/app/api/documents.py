@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile, status
 from sqlmodel import Session
 
 from backend.app.api.deps import require_current_user
+from backend.app.models.document import DocumentStatus
 from backend.app.schemas.document import (
     DocumentListResponse,
     DocumentPreviewResponse,
@@ -12,8 +13,8 @@ from backend.app.schemas.document import (
 )
 from backend.app.services.documents_detail import build_document_preview, get_document_with_access, update_document_tags
 from backend.app.services.documents import create_document_record, list_documents
-from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.workspaces import get_workspace_for_owner
+from backend.app.workers.document_jobs import run_document_job
 
 router = APIRouter()
 
@@ -87,19 +88,18 @@ def update_workspace_document(
 
 
 @router.post("/workspaces/{workspace_id}/documents/upload", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
-async def upload_documents(workspace_id: int, request: Request, files: list[UploadFile] = File(...)) -> dict:
+async def upload_documents(
+    workspace_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    files: list[UploadFile] = File(...),
+) -> dict:
     user = require_current_user(request)
     with Session(request.app.state.engine) as session:
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
         services = request.app.state.services
-        pipeline = DocumentProcessingPipeline(
-            extractor=services.extractor,
-            embedder=services.embedder,
-            vector_index=services.vector_index,
-            ocr_provider=services.ocr_provider,
-        )
         documents = []
         for upload in files:
             content = await upload.read()
@@ -112,7 +112,13 @@ async def upload_documents(workspace_id: int, request: Request, files: list[Uplo
                 base_dir=request.app.state.settings.data_dir,
                 mime_type=upload.content_type or "",
             )
-            pipeline.process_document(session, document_id=document.id, base_dir=request.app.state.settings.data_dir)
-            session.refresh(document)
+            if document.status == DocumentStatus.pending:
+                background_tasks.add_task(
+                    run_document_job,
+                    request.app.state.engine,
+                    services=services,
+                    document_id=document.id,
+                    base_dir=request.app.state.settings.data_dir,
+                )
             documents.append(_preview_payload(document, base_dir=request.app.state.settings.data_dir).model_dump())
         return {"documents": documents}

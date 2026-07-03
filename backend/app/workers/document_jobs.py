@@ -16,3 +16,24 @@ def process_document_job(
 ):
     return pipeline.process_document(session, document_id=document_id, base_dir=base_dir)
 
+
+def run_document_job(
+    engine,
+    *,
+    services,
+    document_id: int,
+    base_dir: Path,
+):
+    pipeline = DocumentProcessingPipeline(
+        extractor=services.extractor,
+        embedder=services.embedder,
+        vector_index=services.vector_index,
+        ocr_provider=services.ocr_provider,
+    )
+    with Session(engine) as session:
+        return process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document_id,
+            base_dir=base_dir,
+        )

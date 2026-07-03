@@ -23,7 +23,10 @@ def build_document_preview(document: Document, *, base_dir: Path) -> dict:
         if document.extra_metadata.get("ocr_used") and isinstance(document.extra_metadata.get("extracted_text"), str):
             text = str(document.extra_metadata["extracted_text"])
         else:
-            text = extract_text_from_document(file_path, mime_type=document.mime_type)
+            try:
+                text = extract_text_from_document(file_path, mime_type=document.mime_type)
+            except Exception:
+                text = ""
     sections = split_into_sections(text)
     file_bytes = file_path.read_bytes() if file_path.exists() else b""
     document_kind = classify_document_kind(document.filename, file_bytes, mime_type=document.mime_type)
