@@ -60,6 +60,9 @@ class InMemoryVectorIndex:
         ranked.sort(key=lambda item: item.score, reverse=True)
         return ranked[:top_k]
 
+    def list_chunks(self, *, workspace_id: int) -> list[VectorChunk]:
+        return list(self._chunks.get(workspace_id, []))
+
     def close(self) -> None:
         return None
 
@@ -118,6 +121,29 @@ class ChromaVectorIndex:
                 )
             )
         return items
+
+    def list_chunks(self, *, workspace_id: int) -> list[VectorChunk]:
+        collection = self._collection(workspace_id)
+        result = collection.get(include=["documents", "metadatas", "embeddings"])
+        ids = result.get("ids", [])
+        documents = result.get("documents", [])
+        metadatas = result.get("metadatas", [])
+        embeddings = result.get("embeddings", [])
+        chunks: list[VectorChunk] = []
+        for chunk_id, text, metadata, embedding in zip(ids, documents, metadatas, embeddings):
+            payload = metadata or {}
+            embedding_values = [] if embedding is None else [float(value) for value in embedding]
+            chunks.append(
+                VectorChunk(
+                    chunk_id=chunk_id,
+                    document_id=int(payload.get("document_id", 0)),
+                    workspace_id=int(payload.get("workspace_id", workspace_id)),
+                    text=text,
+                    embedding=embedding_values,
+                    metadata=dict(payload),
+                )
+            )
+        return chunks
 
     def close(self) -> None:
         self._client.close()

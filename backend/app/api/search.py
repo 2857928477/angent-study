@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlmodel import Session
 
 from backend.app.api.deps import require_current_user
 from backend.app.models.document import Document
+from backend.app.services.documents import list_documents
+from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
 from backend.app.services.workspaces import get_workspace_for_owner
 
 router = APIRouter()
@@ -15,6 +19,10 @@ def search_workspace(
     request: Request,
     workspace_id: int,
     q: str = Query(min_length=1),
+    mode: Literal["semantic", "keyword", "hybrid"] = Query(default="hybrid"),
+    document_id: int | None = Query(default=None),
+    tags: list[str] | None = Query(default=None),
+    file_extension: str | None = Query(default=None),
 ):
     user = require_current_user(request)
     with Session(request.app.state.engine) as session:
@@ -22,15 +30,48 @@ def search_workspace(
         if workspace is None:
             raise HTTPException(status_code=404, detail="Workspace not found")
         services = request.app.state.services
-        query_embedding = services.embedder.embed_text(q)
-        results = services.vector_index.search(
-            workspace_id=workspace.id,
-            query_embedding=query_embedding,
-            top_k=10,
-        )
+        search_limit = 100
+        semantic_results = []
+        if mode in {"semantic", "hybrid"}:
+            query_embedding = services.embedder.embed_text(q)
+            semantic_results = services.vector_index.search(
+                workspace_id=workspace.id,
+                query_embedding=query_embedding,
+                top_k=search_limit,
+            )
+
+        keyword_results = []
+        if mode in {"keyword", "hybrid"}:
+            keyword_results = rank_keyword_candidates(
+                workspace_id=workspace.id,
+                query=q,
+                candidates=services.vector_index.list_chunks(workspace_id=workspace.id),
+            )
+
+        if mode == "semantic":
+            results = semantic_results
+        elif mode == "keyword":
+            results = keyword_results
+        else:
+            results = combine_search_candidates(
+                semantic_results=semantic_results,
+                keyword_results=keyword_results,
+                top_k=search_limit,
+            )
+        results = [result for result in results if result.score > 0]
+
+        documents = list_documents(session, workspace_id=workspace.id)
+        documents_by_id = {document.id: document for document in documents}
+        results = filter_search_results(
+            results=results,
+            documents_by_id=documents_by_id,
+            document_id=document_id,
+            tags=tags,
+            file_extension=file_extension,
+        )[:10]
         items = []
         for result in results:
-            document = session.get(Document, result.document_id)
+            document = documents_by_id.get(result.document_id) or session.get(Document, result.document_id)
             items.append(
                 {
                     "chunk_id": result.chunk_id,
