@@ -30,6 +30,7 @@
           <el-button type="primary" class="upload-button">上传文档</el-button>
         </el-upload>
         <p class="panel-hint">首版支持 PDF、DOCX、TXT、MD 和扫描件 OCR。</p>
+        <p v-if="uploadErrorMessage" class="panel-hint error-hint">{{ uploadErrorMessage }}</p>
         <p v-if="lastUploadSummary" class="panel-hint">
           最近导入：新增 {{ lastUploadSummary.created }}，重复 {{ lastUploadSummary.duplicate }}，更新
           {{ lastUploadSummary.refreshed }}
@@ -314,6 +315,7 @@ const tagDraft = ref('')
 const documentTagFilter = ref('')
 const documentExtensionFilter = ref('')
 const lastUploadSummary = ref<UploadSummary | null>(null)
+const uploadErrorMessage = ref('')
 const knowledgeQuery = ref('')
 const knowledgeTagFilter = ref('')
 const knowledgeExtensionFilter = ref('')
@@ -491,6 +493,7 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   filenameDraft.value = ''
   tagDraft.value = ''
   lastUploadSummary.value = null
+  uploadErrorMessage.value = ''
   searchResults.value = []
   knowledgeTagFilter.value = ''
   knowledgeExtensionFilter.value = ''
@@ -511,6 +514,17 @@ async function openSearchResult(result: SearchResultItem) {
 
 function parseTags(input: string) {
   return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
+}
+
+function extractErrorMessage(error: unknown, fallback: string) {
+  if (typeof error === 'object' && error !== null) {
+    const response = (error as { response?: { data?: { detail?: unknown } } }).response
+    const detail = response?.data?.detail
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail
+    }
+  }
+  return fallback
 }
 
 function toggleKnowledgeSearchScope() {
@@ -651,18 +665,24 @@ async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
 
   const formData = new FormData()
   formData.append('files', options.file)
-  const { data } = await api.post<UploadDocumentsResponse>(
-    `/workspaces/${selectedWorkspaceId.value}/documents/upload`,
-    formData,
-    {
-      headers: {
-        ...authHeader(),
-        'Content-Type': 'multipart/form-data',
+  try {
+    const { data } = await api.post<UploadDocumentsResponse>(
+      `/workspaces/${selectedWorkspaceId.value}/documents/upload`,
+      formData,
+      {
+        headers: {
+          ...authHeader(),
+          'Content-Type': 'multipart/form-data',
+        },
       },
-    },
-  )
-  lastUploadSummary.value = data.summary
-  await loadDocuments()
+    )
+    uploadErrorMessage.value = ''
+    lastUploadSummary.value = data.summary
+    await loadDocuments()
+  } catch (error) {
+    lastUploadSummary.value = null
+    uploadErrorMessage.value = extractErrorMessage(error, '导入失败，请稍后重试。')
+  }
 }
 
 async function pollDocumentState() {
@@ -716,6 +736,7 @@ defineExpose({
   isDetailOpen,
   lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
+  uploadErrorMessage,
   knowledgeExtensionFilter,
   knowledgeQuery,
   knowledgeTagFilter,

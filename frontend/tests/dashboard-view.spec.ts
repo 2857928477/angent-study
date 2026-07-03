@@ -229,6 +229,33 @@ test('classifies duplicate upload results for the latest import summary', async 
   })
 })
 
+test('shows the latest upload error when import fails', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [] },
+    })
+  mockedApi.post.mockRejectedValueOnce({
+    response: {
+      data: {
+        detail: 'Workspace not found',
+      },
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  const file = new File(['hello'], 'notes.md', { type: 'text/markdown' })
+  await expect((wrapper.vm as any).uploadDocuments({ file })).resolves.toBeUndefined()
+  await flushPromises()
+
+  expect((wrapper.vm as any).uploadErrorMessage).toBe('Workspace not found')
+  expect(wrapper.text()).toContain('Workspace not found')
+})
+
 test('shows failure metadata for failed OCR document detail', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
