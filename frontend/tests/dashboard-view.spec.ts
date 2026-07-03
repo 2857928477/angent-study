@@ -191,6 +191,37 @@ test('uploads a document and refreshes document list', async () => {
   expect((wrapper.vm as any).documents[0].filename).toBe('notes.md')
 })
 
+test('classifies duplicate upload results for the latest import summary', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [createDocumentSummary()] },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [createDocumentSummary()] },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      documents: [createDocumentSummary()],
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  const file = new File(['duplicate'], 'copy.txt', { type: 'text/plain' })
+  await (wrapper.vm as any).uploadDocuments({ file })
+  await flushPromises()
+
+  expect((wrapper.vm as any).lastUploadSummary).toEqual({
+    created: 0,
+    duplicate: 1,
+    refreshed: 0,
+  })
+})
+
 test('shows failure metadata for failed OCR document detail', async () => {
   mockedApi.get
     .mockResolvedValueOnce({

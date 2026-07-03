@@ -30,6 +30,10 @@
           <el-button type="primary" class="upload-button">上传文档</el-button>
         </el-upload>
         <p class="panel-hint">首版支持 PDF、DOCX、TXT、MD 和扫描件 OCR。</p>
+        <p v-if="lastUploadSummary" class="panel-hint">
+          最近导入：新增 {{ lastUploadSummary.created }}，重复 {{ lastUploadSummary.duplicate }}，更新
+          {{ lastUploadSummary.refreshed }}
+        </p>
       </section>
 
       <section class="panel stats">
@@ -277,6 +281,12 @@ import { useSessionStore } from '../stores/session'
 
 const STATUS_POLL_MS = 2000
 
+type UploadSummary = {
+  created: number
+  duplicate: number
+  refreshed: number
+}
+
 const session = useSessionStore()
 const workspaces = ref<Workspace[]>([])
 const documents = ref<DocumentSummary[]>([])
@@ -296,6 +306,7 @@ const filenameDraft = ref('')
 const tagDraft = ref('')
 const documentTagFilter = ref('')
 const documentExtensionFilter = ref('')
+const lastUploadSummary = ref<UploadSummary | null>(null)
 const knowledgeQuery = ref('')
 const knowledgeTagFilter = ref('')
 const knowledgeExtensionFilter = ref('')
@@ -471,6 +482,7 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   documentDetail.value = null
   filenameDraft.value = ''
   tagDraft.value = ''
+  lastUploadSummary.value = null
   searchResults.value = []
   knowledgeTagFilter.value = ''
   knowledgeExtensionFilter.value = ''
@@ -485,6 +497,29 @@ async function openDocumentDetail(documentId: number) {
 
 function parseTags(input: string) {
   return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
+}
+
+function summarizeUploadResults(
+  previousDocuments: DocumentSummary[],
+  uploadedDocuments: DocumentSummary[],
+): UploadSummary {
+  const previousById = new Map(previousDocuments.map((document) => [document.id, document]))
+  return uploadedDocuments.reduce<UploadSummary>(
+    (summary, document) => {
+      const previous = previousById.get(document.id)
+      if (!previous) {
+        summary.created += 1
+        return summary
+      }
+      if (previous.file_hash === document.file_hash) {
+        summary.duplicate += 1
+        return summary
+      }
+      summary.refreshed += 1
+      return summary
+    },
+    { created: 0, duplicate: 0, refreshed: 0 },
+  )
 }
 
 function toggleKnowledgeSearchScope() {
@@ -623,14 +658,16 @@ async function reindexWorkspace() {
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
 
+  const previousDocuments = documents.value.slice()
   const formData = new FormData()
   formData.append('files', options.file)
-  await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/upload`, formData, {
+  const { data } = await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/upload`, formData, {
     headers: {
       ...authHeader(),
       'Content-Type': 'multipart/form-data',
     },
   })
+  lastUploadSummary.value = summarizeUploadResults(previousDocuments, data.documents)
   await loadDocuments()
 }
 
@@ -682,6 +719,7 @@ defineExpose({
   filteredDocuments,
   filenameDraft,
   isDetailOpen,
+  lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
   knowledgeExtensionFilter,
   knowledgeQuery,
