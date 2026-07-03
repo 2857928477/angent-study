@@ -20,6 +20,12 @@ class ProcessingResult:
     section_count: int
 
 
+@dataclass(slots=True)
+class ExtractedDocumentText:
+    text: str
+    used_ocr: bool
+
+
 class DocumentProcessingPipeline:
     def __init__(
         self,
@@ -47,10 +53,11 @@ class DocumentProcessingPipeline:
         document_kind = classify_document_kind(document.filename, file_bytes, mime_type=document.mime_type)
 
         try:
-            text = self._extract_document_text(file_path, mime_type=document.mime_type, document_kind=document_kind)
+            extracted = self._extract_document_text(file_path, mime_type=document.mime_type, document_kind=document_kind)
+            text = extracted.text
         except Exception as exc:
             metadata = dict(document.extra_metadata)
-            metadata["ocr_used"] = document_kind == "image"
+            metadata["ocr_used"] = bool(getattr(exc, "used_ocr", False))
             metadata["ocr_error"] = str(exc)
             document.extra_metadata = metadata
             document.status = DocumentStatus.failed
@@ -75,7 +82,7 @@ class DocumentProcessingPipeline:
 
         self.vector_index.upsert_chunks(workspace_id=document.workspace_id, chunks=chunks)
         metadata = dict(document.extra_metadata)
-        metadata["ocr_used"] = document_kind == "image"
+        metadata["ocr_used"] = extracted.used_ocr
         metadata["ocr_error"] = None
         metadata["extracted_text"] = text
         document.extra_metadata = metadata
@@ -88,12 +95,43 @@ class DocumentProcessingPipeline:
             section_count=len(ingestion.sections),
         )
 
-    def _extract_document_text(self, path: Path, *, mime_type: str, document_kind: str) -> str:
-        if document_kind != "image":
-            return self.extractor.extract(path, mime_type=mime_type)
-        if self.ocr_provider is None:
-            raise RuntimeError("OCR is disabled")
-        text = self.ocr_provider.extract_text(path)
-        if not text.strip():
-            raise RuntimeError("OCR produced no text")
-        return text
+    def _extract_document_text(self, path: Path, *, mime_type: str, document_kind: str) -> ExtractedDocumentText:
+        if document_kind == "image":
+            if self.ocr_provider is None:
+                error = RuntimeError("OCR is disabled")
+                error.used_ocr = True
+                raise error
+            try:
+                text = self.ocr_provider.extract_text(path)
+            except Exception as exc:
+                exc.used_ocr = True
+                raise
+            if not text.strip():
+                error = RuntimeError("OCR produced no text")
+                error.used_ocr = True
+                raise error
+            return ExtractedDocumentText(text=text, used_ocr=True)
+
+        if document_kind == "pdf":
+            extracted_text = self.extractor.extract(path, mime_type=mime_type)
+            if extracted_text.strip():
+                return ExtractedDocumentText(text=extracted_text, used_ocr=False)
+            if self.ocr_provider is None:
+                error = RuntimeError("OCR is disabled")
+                error.used_ocr = True
+                raise error
+            try:
+                ocr_text = self.ocr_provider.extract_pdf_text(path)
+            except Exception as exc:
+                exc.used_ocr = True
+                raise
+            if not ocr_text.strip():
+                error = RuntimeError("OCR produced no text")
+                error.used_ocr = True
+                raise error
+            return ExtractedDocumentText(text=ocr_text, used_ocr=True)
+
+        return ExtractedDocumentText(
+            text=self.extractor.extract(path, mime_type=mime_type),
+            used_ocr=False,
+        )
