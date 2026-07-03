@@ -47,11 +47,14 @@ class PaddleOcrProvider:
     def extract_pdf_text(self, path: Path) -> str:
         pdf = pypdfium2.PdfDocument(str(path))
         page_texts: list[str] = []
-        with TemporaryDirectory() as temp_dir:
-            for page_index, page in enumerate(pdf, start=1):
-                image_path = Path(temp_dir) / f"page-{page_index}.png"
-                page.render().to_pil().save(str(image_path))
-                text = self.extract_text(image_path).strip()
-                if text:
-                    page_texts.append(text)
+        try:
+            with TemporaryDirectory() as temp_dir:
+                for page_index, page in enumerate(pdf, start=1):
+                    image_path = Path(temp_dir) / f"page-{page_index}.png"
+                    page.render(scale=2).to_pil().save(str(image_path))
+                    text = self.extract_text(image_path).strip()
+                    if text:
+                        page_texts.append(text)
+        finally:
+            pdf.close()
         return "\n\n".join(page_texts).strip()

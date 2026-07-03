@@ -50,7 +50,7 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    events: list[tuple[str, str]] = []
+    events: list[tuple[str, str | int]] = []
 
     class FakeSavedImage:
         def __init__(self, label: str) -> None:
@@ -72,15 +72,21 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
         def __init__(self, label: str) -> None:
             self.label = label
 
-        def render(self) -> FakeBitmap:
+        def render(self, *, scale: int = 1) -> FakeBitmap:
+            events.append(("render", scale))
             return FakeBitmap(self.label)
 
     class FakePdfDocument:
         def __init__(self, path: str) -> None:
             self.path = path
+            self.closed = False
 
         def __iter__(self):
             return iter((FakePage("page-1"), FakePage("page-2")))
+
+        def close(self) -> None:
+            self.closed = True
+            events.append(("close", 1))
 
     monkeypatch.setattr(
         ocr_module,
@@ -100,10 +106,13 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
     result = provider.extract_pdf_text(tmp_path / "scan.pdf")
 
     assert events == [
+        ("render", 2),
         ("save", "page-1.png"),
         ("ocr", "page-1.png"),
+        ("render", 2),
         ("save", "page-2.png"),
         ("ocr", "page-2.png"),
+        ("close", 1),
     ]
     assert result == "first page\n\nsecond page"
 
