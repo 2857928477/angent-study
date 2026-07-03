@@ -52,6 +52,8 @@
         </div>
         <div class="content-actions">
           <el-input v-model="searchKeyword" placeholder="筛选文件名或标签" clearable />
+          <el-input v-model="documentTagFilter" placeholder="标签，例如 study" clearable />
+          <el-input v-model="documentExtensionFilter" placeholder="扩展名，例如 pdf" clearable />
           <el-select v-model="statusFilter" placeholder="全部状态" style="width: 140px">
             <el-option label="全部状态" value="all" />
             <el-option label="排队中" value="pending" />
@@ -292,6 +294,8 @@ const isDeletingDocument = ref(false)
 const isSearchingKnowledge = ref(false)
 const filenameDraft = ref('')
 const tagDraft = ref('')
+const documentTagFilter = ref('')
+const documentExtensionFilter = ref('')
 const knowledgeQuery = ref('')
 const knowledgeTagFilter = ref('')
 const knowledgeExtensionFilter = ref('')
@@ -312,17 +316,27 @@ const processingCount = computed(() =>
 
 const filteredDocuments = computed(() => {
   const keyword = searchKeyword.value.trim().toLowerCase()
+  const extension = documentExtensionFilter.value.trim().toLowerCase().replace(/^\.+/, '')
+  const tags = parseTags(documentTagFilter.value).map((tag) => tag.toLowerCase())
   return documents.value.filter((document) => {
     const matchesStatus =
       statusFilter.value === 'all' ? true : document.status === statusFilter.value
     if (!matchesStatus) return false
+
+    const documentTags = document.tags.map((tag) => tag.toLowerCase())
+    const matchesTags = tags.length === 0 ? true : tags.every((tag) => documentTags.includes(tag))
+    if (!matchesTags) return false
+
+    const matchesExtension = extension ? document.file_extension.toLowerCase() === extension : true
+    if (!matchesExtension) return false
+
     if (!keyword) return true
 
     const haystacks = [
       document.filename,
       document.file_extension,
       document.storage_path,
-      ...document.tags,
+      ...documentTags,
     ].map((item) => item.toLowerCase())
     return haystacks.some((item) => item.includes(keyword))
   })
@@ -487,7 +501,7 @@ async function runKnowledgeSearch() {
   isSearchingKnowledge.value = true
   try {
     const tags = parseTags(knowledgeTagFilter.value)
-    const fileExtension = knowledgeExtensionFilter.value.trim().toLowerCase()
+    const fileExtension = knowledgeExtensionFilter.value.trim().toLowerCase().replace(/^\.+/, '')
     const { data } = await api.get(`/workspaces/${selectedWorkspaceId.value}/search`, {
       headers: authHeader(),
       params: {
@@ -663,6 +677,8 @@ watch(isDetailOpen, (open) => {
 defineExpose({
   documents,
   documentDetail,
+  documentExtensionFilter,
+  documentTagFilter,
   filteredDocuments,
   filenameDraft,
   isDetailOpen,

@@ -343,6 +343,42 @@ test('filters documents by keyword and status', async () => {
   expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('scan.png')
 })
 
+test('filters documents by tag and extension', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary(),
+          createDocumentSummary({
+            id: 10,
+            filename: 'scan.png',
+            file_extension: 'png',
+            tags: ['ocr', 'study'],
+          }),
+          createDocumentSummary({
+            id: 11,
+            filename: 'summary.txt',
+            file_extension: 'txt',
+            tags: ['ocr'],
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).documentTagFilter = 'ocr'
+  ;(wrapper.vm as any).documentExtensionFilter = 'png'
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
+  expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('scan.png')
+})
+
 test('deletes current document and closes detail drawer', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -606,6 +642,42 @@ test('searches workspace with tag and extension filters', async () => {
         mode: 'hybrid',
         file_extension: 'md',
         tags: ['study', 'chapter-4'],
+      }),
+    }),
+  )
+})
+
+test('normalizes dotted extension filter for knowledge search', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  ;(wrapper.vm as any).knowledgeExtensionFilter = '.md'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect(mockedApi.get).toHaveBeenLastCalledWith(
+    '/workspaces/1/search',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        q: 'retrieval',
+        mode: 'hybrid',
+        file_extension: 'md',
       }),
     }),
   )
