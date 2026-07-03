@@ -50,6 +50,17 @@ class DocumentPreviewResponse(BaseModel):
     preview_sections: list[str]
 
 
+class DocumentUploadSummary(BaseModel):
+    created: int = 0
+    duplicate: int = 0
+    refreshed: int = 0
+
+
+class DocumentUploadResponse(BaseModel):
+    documents: list[DocumentPreviewResponse]
+    summary: DocumentUploadSummary
+
+
 class DocumentUpdateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
 

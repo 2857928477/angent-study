@@ -275,17 +275,13 @@ import {
   type DocumentDetail,
   type DocumentSummary,
   type SearchResultItem,
+  type UploadDocumentsResponse,
+  type UploadSummary,
   type Workspace,
 } from '../api'
 import { useSessionStore } from '../stores/session'
 
 const STATUS_POLL_MS = 2000
-
-type UploadSummary = {
-  created: number
-  duplicate: number
-  refreshed: number
-}
 
 const session = useSessionStore()
 const workspaces = ref<Workspace[]>([])
@@ -499,29 +495,6 @@ function parseTags(input: string) {
   return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
 }
 
-function summarizeUploadResults(
-  previousDocuments: DocumentSummary[],
-  uploadedDocuments: DocumentSummary[],
-): UploadSummary {
-  const previousById = new Map(previousDocuments.map((document) => [document.id, document]))
-  return uploadedDocuments.reduce<UploadSummary>(
-    (summary, document) => {
-      const previous = previousById.get(document.id)
-      if (!previous) {
-        summary.created += 1
-        return summary
-      }
-      if (previous.file_hash === document.file_hash) {
-        summary.duplicate += 1
-        return summary
-      }
-      summary.refreshed += 1
-      return summary
-    },
-    { created: 0, duplicate: 0, refreshed: 0 },
-  )
-}
-
 function toggleKnowledgeSearchScope() {
   if (!documentDetail.value) return
   limitKnowledgeSearchToCurrentDocument.value = !limitKnowledgeSearchToCurrentDocument.value
@@ -658,16 +631,19 @@ async function reindexWorkspace() {
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
 
-  const previousDocuments = documents.value.slice()
   const formData = new FormData()
   formData.append('files', options.file)
-  const { data } = await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/upload`, formData, {
-    headers: {
-      ...authHeader(),
-      'Content-Type': 'multipart/form-data',
+  const { data } = await api.post<UploadDocumentsResponse>(
+    `/workspaces/${selectedWorkspaceId.value}/documents/upload`,
+    formData,
+    {
+      headers: {
+        ...authHeader(),
+        'Content-Type': 'multipart/form-data',
+      },
     },
-  })
-  lastUploadSummary.value = summarizeUploadResults(previousDocuments, data.documents)
+  )
+  lastUploadSummary.value = data.summary
   await loadDocuments()
 }
 

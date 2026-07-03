@@ -3,12 +3,22 @@ from __future__ import annotations
 import hashlib
 import shutil
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlmodel import Session, select
 
 from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.storage import build_document_storage_path
+
+
+DocumentImportOutcome = str
+
+
+@dataclass
+class DocumentImportResult:
+    document: Document
+    outcome: DocumentImportOutcome
 
 
 def calculate_file_hash(content: bytes) -> str:
@@ -92,21 +102,45 @@ def create_document_record(
     base_dir: Path,
     mime_type: str = "",
 ) -> Document:
+    return create_document_record_with_outcome(
+        session,
+        workspace_id=workspace_id,
+        owner_user_id=owner_user_id,
+        filename=filename,
+        content=content,
+        base_dir=base_dir,
+        mime_type=mime_type,
+    ).document
+
+
+def create_document_record_with_outcome(
+    session: Session,
+    *,
+    workspace_id: int,
+    owner_user_id: int,
+    filename: str,
+    content: bytes,
+    base_dir: Path,
+    mime_type: str = "",
+) -> DocumentImportResult:
     file_hash = calculate_file_hash(content)
     existing = _get_document_by_hash(session, workspace_id=workspace_id, file_hash=file_hash)
     if existing is not None:
-        return existing
+        return DocumentImportResult(document=existing, outcome="duplicate")
 
     existing_by_name = _get_document_by_filename(session, workspace_id=workspace_id, filename=filename)
     if existing_by_name is not None:
-        return _reset_existing_document(
-            session,
-            document=existing_by_name,
-            filename=filename,
-            content=content,
-            base_dir=base_dir,
-            mime_type=mime_type,
-            file_hash=file_hash,
+        return DocumentImportResult(
+            document=_reset_existing_document(
+                session,
+                document=existing_by_name,
+                filename=filename,
+                content=content,
+                base_dir=base_dir,
+                mime_type=mime_type,
+                file_hash=file_hash,
+            ),
+            outcome="refreshed",
         )
 
     document = Document(
@@ -135,7 +169,7 @@ def create_document_record(
     session.add(document)
     session.commit()
     session.refresh(document)
-    return document
+    return DocumentImportResult(document=document, outcome="created")
 
 
 def list_documents(session: Session, *, workspace_id: int) -> list[Document]:

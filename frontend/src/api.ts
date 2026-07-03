@@ -35,6 +35,17 @@ export type DocumentDetail = DocumentSummary & {
   preview_sections: string[]
 }
 
+export type UploadSummary = {
+  created: number
+  duplicate: number
+  refreshed: number
+}
+
+export type UploadDocumentsResponse = {
+  documents: DocumentDetail[]
+  summary: UploadSummary
+}
+
 export type SearchResultItem = {
   chunk_id: string
   document_id: number

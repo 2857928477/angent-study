@@ -22,6 +22,7 @@ def test_upload_document_creates_metadata_and_enqueues_processing(client):
     assert payload["documents"][0]["filename"] == "notes.txt"
     assert payload["documents"][0]["status"] == "pending"
     assert payload["documents"][0]["file_hash"]
+    assert payload["summary"] == {"created": 1, "duplicate": 0, "refreshed": 0}
 
     detail = client.get(
         f"/api/workspaces/{login['current_workspace']['id']}/documents/{payload['documents'][0]['id']}",
@@ -92,6 +93,7 @@ def test_upload_duplicate_file_returns_same_document_id(client):
     assert second.status_code == 202
     assert first.json()["documents"][0]["id"] == second.json()["documents"][0]["id"]
     assert first.json()["documents"][0]["file_hash"] == second.json()["documents"][0]["file_hash"]
+    assert second.json()["summary"] == {"created": 0, "duplicate": 1, "refreshed": 0}
 
 
 def test_upload_same_filename_with_new_content_updates_existing_document(client):
@@ -117,6 +119,7 @@ def test_upload_same_filename_with_new_content_updates_existing_document(client)
     assert second.status_code == 202
     assert second.json()["documents"][0]["id"] == first.json()["documents"][0]["id"]
     assert second.json()["documents"][0]["file_hash"] != first.json()["documents"][0]["file_hash"]
+    assert second.json()["summary"] == {"created": 0, "duplicate": 0, "refreshed": 1}
 
     detail = client.get(
         f"/api/workspaces/{workspace_id}/documents/{second.json()['documents'][0]['id']}",

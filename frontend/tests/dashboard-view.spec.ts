@@ -167,6 +167,7 @@ test('uploads a document and refreshes document list', async () => {
   mockedApi.post.mockResolvedValueOnce({
     data: {
       documents: [createDocumentSummary()],
+      summary: { created: 1, duplicate: 0, refreshed: 0 },
     },
   })
 
@@ -189,6 +190,11 @@ test('uploads a document and refreshes document list', async () => {
   )
   expect((wrapper.vm as any).documents).toHaveLength(1)
   expect((wrapper.vm as any).documents[0].filename).toBe('notes.md')
+  expect((wrapper.vm as any).lastUploadSummary).toEqual({
+    created: 1,
+    duplicate: 0,
+    refreshed: 0,
+  })
 })
 
 test('classifies duplicate upload results for the latest import summary', async () => {
@@ -205,6 +211,7 @@ test('classifies duplicate upload results for the latest import summary', async 
   mockedApi.post.mockResolvedValueOnce({
     data: {
       documents: [createDocumentSummary()],
+      summary: { created: 0, duplicate: 1, refreshed: 0 },
     },
   })
 

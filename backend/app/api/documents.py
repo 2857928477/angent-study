@@ -8,13 +8,15 @@ from backend.app.models.document import DocumentStatus
 from backend.app.schemas.document import (
     DocumentListResponse,
     DocumentPreviewResponse,
+    DocumentUploadResponse,
+    DocumentUploadSummary,
     DocumentRenameRequest,
     DocumentResponse,
     DocumentUpdateRequest,
 )
 from backend.app.services.documents_detail import build_document_preview, get_document_with_access, update_document_tags
 from backend.app.services.documents import (
-    create_document_record,
+    create_document_record_with_outcome,
     delete_document_record,
     list_documents,
     mark_document_for_reindex,
@@ -218,13 +220,17 @@ def rename_workspace_document(
         return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
 
 
-@router.post("/workspaces/{workspace_id}/documents/upload", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/workspaces/{workspace_id}/documents/upload",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 async def upload_documents(
     workspace_id: int,
     request: Request,
     background_tasks: BackgroundTasks,
     files: list[UploadFile] = File(...),
-) -> dict:
+) -> DocumentUploadResponse:
     user = require_current_user(request)
     with Session(request.app.state.engine) as session:
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
@@ -232,9 +238,10 @@ async def upload_documents(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
         services = request.app.state.services
         documents = []
+        summary = DocumentUploadSummary()
         for upload in files:
             content = await upload.read()
-            document = create_document_record(
+            result = create_document_record_with_outcome(
                 session,
                 workspace_id=workspace.id,
                 owner_user_id=user.id,
@@ -243,6 +250,7 @@ async def upload_documents(
                 base_dir=request.app.state.settings.data_dir,
                 mime_type=upload.content_type or "",
             )
+            document = result.document
             if document.status == DocumentStatus.pending:
                 background_tasks.add_task(
                     run_document_job,
@@ -251,5 +259,6 @@ async def upload_documents(
                     document_id=document.id,
                     base_dir=request.app.state.settings.data_dir,
                 )
-            documents.append(_preview_payload(document, base_dir=request.app.state.settings.data_dir).model_dump())
-        return {"documents": documents}
+            setattr(summary, result.outcome, getattr(summary, result.outcome) + 1)
+            documents.append(_preview_payload(document, base_dir=request.app.state.settings.data_dir))
+        return DocumentUploadResponse(documents=documents, summary=summary)
