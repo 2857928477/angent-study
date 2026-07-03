@@ -435,6 +435,46 @@ test('reindexes current document and updates status to pending', async () => {
   expect((wrapper.vm as any).documents[0].status).toBe('pending')
 })
 
+test('reindexes current workspace and refreshes document statuses', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'pending' })],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      status: 'pending',
+      document_count: 1,
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  await (wrapper.vm as any).reindexWorkspace()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/documents/reindex',
+    undefined,
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).documents[0].status).toBe('pending')
+})
+
 test('renames current document and updates filename to pending result', async () => {
   mockedApi.get
     .mockResolvedValueOnce({

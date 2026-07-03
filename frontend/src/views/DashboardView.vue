@@ -59,6 +59,9 @@
             <el-option label="已完成" value="completed" />
             <el-option label="失败" value="failed" />
           </el-select>
+          <el-button plain :loading="isReindexingWorkspace" @click="reindexWorkspace">
+            重建工作区索引
+          </el-button>
           <el-button plain @click="refreshDocuments" :loading="isLoadingDocuments">刷新状态</el-button>
         </div>
       </header>
@@ -267,6 +270,7 @@ const isLoadingDetail = ref(false)
 const isSavingTags = ref(false)
 const isRenamingDocument = ref(false)
 const isReindexingDocument = ref(false)
+const isReindexingWorkspace = ref(false)
 const isDeletingDocument = ref(false)
 const isSearchingKnowledge = ref(false)
 const filenameDraft = ref('')
@@ -552,6 +556,21 @@ async function reindexDocument() {
   }
 }
 
+async function reindexWorkspace() {
+  if (!selectedWorkspaceId.value) return
+
+  isReindexingWorkspace.value = true
+  try {
+    await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/reindex`, undefined, {
+      headers: authHeader(),
+    })
+    await refreshDocuments()
+  } finally {
+    isReindexingWorkspace.value = false
+    syncStatusPolling()
+  }
+}
+
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
 
@@ -621,6 +640,7 @@ defineExpose({
   deleteDocument,
   renameDocument,
   reindexDocument,
+  reindexWorkspace,
   loadDocuments,
   openDocumentDetail,
   refreshDocuments,
