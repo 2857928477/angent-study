@@ -74,6 +74,16 @@
           </div>
           <div class="search-controls">
             <el-input v-model="knowledgeQuery" placeholder="搜索知识库片段" clearable />
+            <el-input
+              v-model="knowledgeTagFilter"
+              placeholder="标签筛选，例如 study, chapter-1"
+              clearable
+            />
+            <el-input
+              v-model="knowledgeExtensionFilter"
+              placeholder="扩展名，例如 md"
+              clearable
+            />
             <el-select v-model="searchMode" placeholder="检索模式" style="width: 140px">
               <el-option label="混合检索" value="hybrid" />
               <el-option label="语义检索" value="semantic" />
@@ -276,6 +286,8 @@ const isSearchingKnowledge = ref(false)
 const filenameDraft = ref('')
 const tagDraft = ref('')
 const knowledgeQuery = ref('')
+const knowledgeTagFilter = ref('')
+const knowledgeExtensionFilter = ref('')
 const searchMode = ref<'hybrid' | 'semantic' | 'keyword'>('hybrid')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
@@ -438,6 +450,8 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   filenameDraft.value = ''
   tagDraft.value = ''
   searchResults.value = []
+  knowledgeTagFilter.value = ''
+  knowledgeExtensionFilter.value = ''
   isDetailOpen.value = false
   await loadDocuments()
 }
@@ -458,11 +472,15 @@ async function runKnowledgeSearch() {
 
   isSearchingKnowledge.value = true
   try {
+    const tags = parseTags(knowledgeTagFilter.value)
+    const fileExtension = knowledgeExtensionFilter.value.trim().toLowerCase()
     const { data } = await api.get(`/workspaces/${selectedWorkspaceId.value}/search`, {
       headers: authHeader(),
       params: {
         q: knowledgeQuery.value.trim(),
         mode: searchMode.value,
+        ...(tags.length ? { tags } : {}),
+        ...(fileExtension ? { file_extension: fileExtension } : {}),
       },
     })
     searchResults.value = data.items
@@ -630,7 +648,9 @@ defineExpose({
   filteredDocuments,
   filenameDraft,
   isDetailOpen,
+  knowledgeExtensionFilter,
   knowledgeQuery,
+  knowledgeTagFilter,
   runKnowledgeSearch,
   searchResults,
   searchKeyword,

@@ -569,3 +569,44 @@ test('searches workspace and shows source location details', async () => {
   expect((wrapper.vm as any).searchResults).toHaveLength(1)
   expect((wrapper.vm as any).searchResults[0].section_heading).toBe('Chapter 4')
 })
+
+test('searches workspace with tag and extension filters', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  ;(wrapper.vm as any).knowledgeTagFilter = 'study, chapter-4'
+  ;(wrapper.vm as any).knowledgeExtensionFilter = 'md'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect(mockedApi.get).toHaveBeenLastCalledWith(
+    '/workspaces/1/search',
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+      params: expect.objectContaining({
+        q: 'retrieval',
+        mode: 'hybrid',
+        file_extension: 'md',
+        tags: ['study', 'chapter-4'],
+      }),
+    }),
+  )
+})
