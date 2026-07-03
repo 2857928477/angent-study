@@ -113,7 +113,7 @@
             v-for="result in searchResults"
             :key="result.chunk_id"
             class="search-result-card"
-            @click="openDocumentDetail(result.document_id)"
+            @click="openSearchResult(result)"
           >
             <div class="search-result-card__header">
               <strong>{{ result.filename }}</strong>
@@ -230,6 +230,16 @@
           <pre class="excerpt">{{ documentDetail.preview_excerpt || '暂无可预览内容。' }}</pre>
         </section>
 
+        <section v-if="activeSearchResult" class="detail-section">
+          <h3>命中来源</h3>
+          <p class="section-hint">
+            {{ activeSearchResult.section_heading || '未定位章节' }}
+            <span>·</span>
+            {{ activeSearchResult.storage_path }}
+          </p>
+          <pre class="excerpt">{{ activeSearchResult.text }}</pre>
+        </section>
+
         <section
           v-if="documentDetail.status === 'failed' && ocrErrorMessage"
           class="detail-section"
@@ -288,6 +298,7 @@ const workspaces = ref<Workspace[]>([])
 const documents = ref<DocumentSummary[]>([])
 const selectedWorkspaceId = ref<number | null>(null)
 const documentDetail = ref<DocumentDetail | null>(null)
+const activeSearchResult = ref<SearchResultItem | null>(null)
 const searchResults = ref<SearchResultItem[]>([])
 const isDetailOpen = ref(false)
 const isLoadingDocuments = ref(false)
@@ -475,6 +486,7 @@ async function refreshDocuments() {
 async function handleWorkspaceChange(workspaceId: number | null) {
   session.currentWorkspace = workspaces.value.find((item) => item.id === workspaceId) ?? null
   clearStatusPolling()
+  activeSearchResult.value = null
   documentDetail.value = null
   filenameDraft.value = ''
   tagDraft.value = ''
@@ -488,7 +500,13 @@ async function handleWorkspaceChange(workspaceId: number | null) {
 }
 
 async function openDocumentDetail(documentId: number) {
+  activeSearchResult.value = null
   await loadDocumentDetail(documentId, { open: true })
+}
+
+async function openSearchResult(result: SearchResultItem) {
+  activeSearchResult.value = result
+  await loadDocumentDetail(result.document_id, { open: true })
 }
 
 function parseTags(input: string) {
@@ -680,6 +698,7 @@ watch(isDetailOpen, (open) => {
     syncStatusPolling()
     return
   }
+  activeSearchResult.value = null
   documentDetail.value = null
   filenameDraft.value = ''
   tagDraft.value = ''

@@ -644,6 +644,46 @@ test('searches workspace and shows source location details', async () => {
   expect((wrapper.vm as any).searchResults[0].section_heading).toBe('Chapter 4')
 })
 
+test('shows source context in document detail after opening a search result', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  await wrapper.find('.search-result-card').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('命中来源')
+  expect(wrapper.text()).toContain('Chapter 4')
+  expect(wrapper.text()).toContain('workspaces/1/documents/9/original/notes.md')
+})
+
 test('searches workspace with tag and extension filters', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
