@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from sqlmodel import Session, select
 
 from backend.app.core.config import Settings
@@ -115,6 +116,63 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
         ("close", 1),
     ]
     assert result == "first page\n\nsecond page"
+
+
+def test_paddle_ocr_provider_extract_pdf_text_closes_pdf_when_ocr_fails(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    events: list[tuple[str, str | int]] = []
+
+    class FakeSavedImage:
+        def save(self, path: str) -> None:
+            saved_path = Path(path)
+            saved_path.write_text("page-1", encoding="utf-8")
+            events.append(("save", saved_path.name))
+
+    class FakeBitmap:
+        def to_pil(self) -> FakeSavedImage:
+            return FakeSavedImage()
+
+    class FakePage:
+        def render(self, *, scale: int = 1) -> FakeBitmap:
+            events.append(("render", scale))
+            return FakeBitmap()
+
+    class FakePdfDocument:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def __iter__(self):
+            return iter((FakePage(),))
+
+        def close(self) -> None:
+            events.append(("close", 1))
+
+    monkeypatch.setattr(
+        ocr_module,
+        "pypdfium2",
+        SimpleNamespace(PdfDocument=FakePdfDocument),
+        raising=False,
+    )
+
+    def fake_extract_text(self, path: Path) -> str:
+        events.append(("ocr", path.name))
+        raise RuntimeError("ocr failed")
+
+    monkeypatch.setattr(PaddleOcrProvider, "extract_text", fake_extract_text)
+
+    provider = PaddleOcrProvider()
+
+    with pytest.raises(RuntimeError, match="ocr failed"):
+        provider.extract_pdf_text(tmp_path / "scan.pdf")
+
+    assert events == [
+        ("render", 2),
+        ("save", "page-1.png"),
+        ("ocr", "page-1.png"),
+        ("close", 1),
+    ]
 
 
 def test_document_processing_pipeline_completes_text_document(tmp_path: Path) -> None:
