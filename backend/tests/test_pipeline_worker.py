@@ -50,14 +50,16 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    calls: list[str] = []
+    events: list[tuple[str, str]] = []
 
     class FakeSavedImage:
         def __init__(self, label: str) -> None:
             self.label = label
 
         def save(self, path: str) -> None:
-            Path(path).write_text(self.label, encoding="utf-8")
+            saved_path = Path(path)
+            saved_path.write_text(self.label, encoding="utf-8")
+            events.append(("save", saved_path.name))
 
     class FakeBitmap:
         def __init__(self, label: str) -> None:
@@ -86,16 +88,23 @@ def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_out
         SimpleNamespace(PdfDocument=FakePdfDocument),
         raising=False,
     )
-    monkeypatch.setattr(
-        PaddleOcrProvider,
-        "extract_text",
-        lambda self, path: calls.append(path.name) or {"page-1.png": "first page", "page-2.png": "second page"}[path.name],
-    )
+
+    def fake_extract_text(self, path: Path) -> str:
+        events.append(("ocr", path.name))
+        assert path.exists()
+        return {"page-1.png": "first page", "page-2.png": "second page"}[path.name]
+
+    monkeypatch.setattr(PaddleOcrProvider, "extract_text", fake_extract_text)
 
     provider = PaddleOcrProvider()
     result = provider.extract_pdf_text(tmp_path / "scan.pdf")
 
-    assert calls == ["page-1.png", "page-2.png"]
+    assert events == [
+        ("save", "page-1.png"),
+        ("ocr", "page-1.png"),
+        ("save", "page-2.png"),
+        ("ocr", "page-2.png"),
+    ]
     assert result == "first page\n\nsecond page"
 
 
