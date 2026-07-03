@@ -43,6 +43,24 @@ function createDocumentSummary(overrides: Partial<Record<string, unknown>> = {})
   }
 }
 
+function createSearchItem(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    chunk_id: '9:0',
+    document_id: 9,
+    workspace_id: 1,
+    text: 'Retrieval practice is a strong study method.',
+    score: 0.88,
+    metadata: {
+      document_path: 'workspaces/1/documents/9/original/notes.md',
+    },
+    filename: 'notes.md',
+    storage_path: 'workspaces/1/documents/9/original/notes.md',
+    section_heading: 'Chapter 4',
+    section_index: 0,
+    ...overrides,
+  }
+}
+
 function mountDashboard() {
   return mount(DashboardView, {
     global: {
@@ -471,4 +489,43 @@ test('renames current document and updates filename to pending result', async ()
   expect((wrapper.vm as any).documentDetail.filename).toBe('renamed-notes.md')
   expect((wrapper.vm as any).documents[0].filename).toBe('renamed-notes.md')
   expect((wrapper.vm as any).documents[0].status).toBe('pending')
+})
+
+test('searches workspace and shows source location details', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect(mockedApi.get).toHaveBeenLastCalledWith(
+    '/workspaces/1/search',
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+      params: expect.objectContaining({
+        q: 'retrieval',
+        mode: 'hybrid',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).searchResults).toHaveLength(1)
+  expect((wrapper.vm as any).searchResults[0].section_heading).toBe('Chapter 4')
 })

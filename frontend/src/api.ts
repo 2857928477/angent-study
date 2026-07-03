@@ -34,3 +34,16 @@ export type DocumentDetail = DocumentSummary & {
   preview_excerpt: string
   preview_sections: string[]
 }
+
+export type SearchResultItem = {
+  chunk_id: string
+  document_id: number
+  workspace_id: number
+  text: string
+  score: number
+  metadata: Record<string, unknown>
+  filename: string
+  storage_path: string
+  section_heading: string
+  section_index: number
+}

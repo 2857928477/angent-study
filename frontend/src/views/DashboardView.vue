@@ -4,7 +4,7 @@
       <div class="brand">
         <p class="eyebrow">Workspace</p>
         <h1>学习助手Agent</h1>
-        <p class="summary">围绕文档上传、解析、OCR、入库与来源定位的基础平台。</p>
+        <p class="summary">围绕文档上传、解析、OCR、入库、检索与来源定位的基础平台。</p>
       </div>
 
       <section class="panel">
@@ -62,6 +62,49 @@
           <el-button plain @click="refreshDocuments" :loading="isLoadingDocuments">刷新状态</el-button>
         </div>
       </header>
+
+      <section class="search-shell">
+        <div class="search-shell__header">
+          <div>
+            <p class="eyebrow">Knowledge Search</p>
+            <h3>检索与来源定位</h3>
+          </div>
+          <div class="search-controls">
+            <el-input v-model="knowledgeQuery" placeholder="搜索知识库片段" clearable />
+            <el-select v-model="searchMode" placeholder="检索模式" style="width: 140px">
+              <el-option label="混合检索" value="hybrid" />
+              <el-option label="语义检索" value="semantic" />
+              <el-option label="关键词检索" value="keyword" />
+            </el-select>
+            <el-button type="primary" :loading="isSearchingKnowledge" @click="runKnowledgeSearch">
+              开始检索
+            </el-button>
+          </div>
+        </div>
+
+        <div v-if="searchResults.length" class="search-result-list">
+          <article
+            v-for="result in searchResults"
+            :key="result.chunk_id"
+            class="search-result-card"
+            @click="openDocumentDetail(result.document_id)"
+          >
+            <div class="search-result-card__header">
+              <strong>{{ result.filename }}</strong>
+              <span class="search-score">相关度 {{ result.score.toFixed(2) }}</span>
+            </div>
+            <p class="search-location">
+              {{ result.section_heading || '未定位章节' }}
+              <span>·</span>
+              {{ result.storage_path }}
+            </p>
+            <pre class="excerpt">{{ result.text }}</pre>
+          </article>
+        </div>
+        <p v-else class="section-hint">
+          {{ knowledgeQuery ? '当前检索还没有命中结果。' : '输入关键词后即可查看命中片段和来源定位。' }}
+        </p>
+      </section>
 
       <section class="table-shell">
         <div v-if="isLoadingDocuments" class="loading-shell">
@@ -201,7 +244,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { UploadRequestOptions } from 'element-plus'
-import { api, type DocumentDetail, type DocumentSummary, type Workspace } from '../api'
+import {
+  api,
+  type DocumentDetail,
+  type DocumentSummary,
+  type SearchResultItem,
+  type Workspace,
+} from '../api'
 import { useSessionStore } from '../stores/session'
 
 const STATUS_POLL_MS = 2000
@@ -211,6 +260,7 @@ const workspaces = ref<Workspace[]>([])
 const documents = ref<DocumentSummary[]>([])
 const selectedWorkspaceId = ref<number | null>(null)
 const documentDetail = ref<DocumentDetail | null>(null)
+const searchResults = ref<SearchResultItem[]>([])
 const isDetailOpen = ref(false)
 const isLoadingDocuments = ref(false)
 const isLoadingDetail = ref(false)
@@ -218,8 +268,11 @@ const isSavingTags = ref(false)
 const isRenamingDocument = ref(false)
 const isReindexingDocument = ref(false)
 const isDeletingDocument = ref(false)
+const isSearchingKnowledge = ref(false)
 const filenameDraft = ref('')
 const tagDraft = ref('')
+const knowledgeQuery = ref('')
+const searchMode = ref<'hybrid' | 'semantic' | 'keyword'>('hybrid')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
 const searchKeyword = ref('')
@@ -380,6 +433,7 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   documentDetail.value = null
   filenameDraft.value = ''
   tagDraft.value = ''
+  searchResults.value = []
   isDetailOpen.value = false
   await loadDocuments()
 }
@@ -390,6 +444,27 @@ async function openDocumentDetail(documentId: number) {
 
 function parseTags(input: string) {
   return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
+}
+
+async function runKnowledgeSearch() {
+  if (!selectedWorkspaceId.value || !knowledgeQuery.value.trim()) {
+    searchResults.value = []
+    return
+  }
+
+  isSearchingKnowledge.value = true
+  try {
+    const { data } = await api.get(`/workspaces/${selectedWorkspaceId.value}/search`, {
+      headers: authHeader(),
+      params: {
+        q: knowledgeQuery.value.trim(),
+        mode: searchMode.value,
+      },
+    })
+    searchResults.value = data.items
+  } finally {
+    isSearchingKnowledge.value = false
+  }
 }
 
 async function saveTags() {
@@ -536,7 +611,11 @@ defineExpose({
   filteredDocuments,
   filenameDraft,
   isDetailOpen,
+  knowledgeQuery,
+  runKnowledgeSearch,
+  searchResults,
   searchKeyword,
+  searchMode,
   statusFilter,
   tagDraft,
   deleteDocument,
@@ -572,7 +651,8 @@ defineExpose({
 
 .brand h1,
 .content-header h2,
-.detail-header h2 {
+.detail-header h2,
+.search-shell__header h3 {
   margin: 0;
 }
 
@@ -587,7 +667,8 @@ defineExpose({
 .summary,
 .panel-hint,
 .detail-path,
-.section-hint {
+.section-hint,
+.search-location {
   margin: 0;
   color: #94a3b8;
   line-height: 1.6;
@@ -641,14 +722,15 @@ defineExpose({
   gap: 16px;
 }
 
-.content-actions {
+.content-actions,
+.search-controls {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
+.search-shell,
 .table-shell {
-  min-height: 520px;
   border-radius: 28px;
   padding: 24px;
   background: rgba(255, 255, 255, 0.82);
@@ -656,23 +738,36 @@ defineExpose({
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
 }
 
-.loading-shell,
-.empty-shell {
-  min-height: 420px;
-  display: grid;
-  place-items: center;
+.search-shell {
+  margin-bottom: 20px;
 }
 
+.search-shell__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.search-result-list,
 .document-list {
   display: grid;
   gap: 16px;
 }
 
+.search-result-card,
 .document-card {
   padding: 20px;
   border-radius: 22px;
   border: 1px solid #e2e8f0;
   background: linear-gradient(180deg, #ffffff, #f8fafc);
+}
+
+.search-result-card {
+  cursor: pointer;
+}
+
+.document-card {
   cursor: pointer;
   transition:
     transform 0.2s ease,
@@ -680,16 +775,36 @@ defineExpose({
     border-color 0.2s ease;
 }
 
-.document-card:hover {
+.document-card:hover,
+.search-result-card:hover {
   transform: translateY(-2px);
   border-color: #7dd3fc;
   box-shadow: 0 18px 42px rgba(14, 165, 233, 0.12);
 }
 
-.document-card__header {
+.search-result-card__header,
+.document-card__header,
+.detail-header {
   display: flex;
   justify-content: space-between;
   gap: 20px;
+}
+
+.search-result-card__header {
+  margin-bottom: 10px;
+}
+
+.search-score {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0369a1;
+}
+
+.search-location span {
+  margin: 0 6px;
+}
+
+.document-card__header {
   margin-bottom: 18px;
 }
 
@@ -702,6 +817,17 @@ defineExpose({
   margin: 0;
   color: #64748b;
   word-break: break-all;
+}
+
+.loading-shell,
+.empty-shell {
+  min-height: 420px;
+  display: grid;
+  place-items: center;
+}
+
+.table-shell {
+  min-height: 520px;
 }
 
 .status-pill {
@@ -753,12 +879,6 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 22px;
-}
-
-.detail-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
 }
 
 .detail-section h3 {
@@ -816,13 +936,6 @@ defineExpose({
   line-height: 1.6;
 }
 
-.section-hint {
-  padding: 16px;
-  border-radius: 18px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-}
-
 .error-hint {
   color: #b91c1c;
   background: #fef2f2;
@@ -847,7 +960,9 @@ defineExpose({
   }
 
   .content-header,
-  .content-actions {
+  .content-actions,
+  .search-shell__header,
+  .search-controls {
     flex-direction: column;
     align-items: stretch;
   }
