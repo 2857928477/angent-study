@@ -50,7 +50,17 @@
           <p class="eyebrow">Document Library</p>
           <h2>文档库</h2>
         </div>
-        <el-button plain @click="refreshDocuments" :loading="isLoadingDocuments">刷新状态</el-button>
+        <div class="content-actions">
+          <el-input v-model="searchKeyword" placeholder="筛选文件名或标签" clearable />
+          <el-select v-model="statusFilter" placeholder="全部状态" style="width: 140px">
+            <el-option label="全部状态" value="all" />
+            <el-option label="排队中" value="pending" />
+            <el-option label="处理中" value="processing" />
+            <el-option label="已完成" value="completed" />
+            <el-option label="失败" value="failed" />
+          </el-select>
+          <el-button plain @click="refreshDocuments" :loading="isLoadingDocuments">刷新状态</el-button>
+        </div>
       </header>
 
       <section class="table-shell">
@@ -60,9 +70,12 @@
         <div v-else-if="documents.length === 0" class="empty-shell">
           <el-empty description="当前工作区还没有文档，先上传一份资料试试。" />
         </div>
+        <div v-else-if="filteredDocuments.length === 0" class="empty-shell">
+          <el-empty description="没有符合当前筛选条件的文档。" />
+        </div>
         <div v-else class="document-list">
           <article
-            v-for="document in documents"
+            v-for="document in filteredDocuments"
             :key="document.id"
             class="document-card"
             @click="openDocumentDetail(document.id)"
@@ -190,6 +203,8 @@ const isSavingTags = ref(false)
 const tagDraft = ref('')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
+const searchKeyword = ref('')
+const statusFilter = ref<'all' | 'pending' | 'processing' | 'completed' | 'failed'>('all')
 
 function isDocumentProcessing(status: string | null | undefined) {
   return status === 'pending' || status === 'processing'
@@ -198,6 +213,24 @@ function isDocumentProcessing(status: string | null | undefined) {
 const processingCount = computed(() =>
   documents.value.filter((document) => isDocumentProcessing(document.status)).length,
 )
+
+const filteredDocuments = computed(() => {
+  const keyword = searchKeyword.value.trim().toLowerCase()
+  return documents.value.filter((document) => {
+    const matchesStatus =
+      statusFilter.value === 'all' ? true : document.status === statusFilter.value
+    if (!matchesStatus) return false
+    if (!keyword) return true
+
+    const haystacks = [
+      document.filename,
+      document.file_extension,
+      document.storage_path,
+      ...document.tags,
+    ].map((item) => item.toLowerCase())
+    return haystacks.some((item) => item.includes(keyword))
+  })
+})
 
 const ocrErrorMessage = computed(() => {
   const metadata = documentDetail.value?.metadata
@@ -398,6 +431,9 @@ watch(isDetailOpen, (open) => {
 defineExpose({
   documents,
   documentDetail,
+  filteredDocuments,
+  searchKeyword,
+  statusFilter,
   tagDraft,
   loadDocuments,
   openDocumentDetail,
@@ -495,6 +531,13 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   margin-bottom: 24px;
+  gap: 16px;
+}
+
+.content-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .table-shell {
@@ -693,6 +736,12 @@ defineExpose({
   .sidebar,
   .content {
     padding: 24px;
+  }
+
+  .content-header,
+  .content-actions {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .meta-grid,

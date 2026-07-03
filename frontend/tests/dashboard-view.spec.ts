@@ -291,3 +291,34 @@ test('polls open document detail until processing completes', async () => {
 
   wrapper.unmount()
 })
+
+test('filters documents by keyword and status', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary(),
+          createDocumentSummary({
+            id: 10,
+            filename: 'scan.png',
+            file_extension: 'png',
+            status: 'failed',
+            tags: ['ocr'],
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).searchKeyword = 'scan'
+  ;(wrapper.vm as any).statusFilter = 'failed'
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
+  expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('scan.png')
+})
