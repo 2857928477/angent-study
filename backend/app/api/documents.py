@@ -129,10 +129,11 @@ def reindex_workspace_documents(
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-        documents = mark_workspace_documents_for_reindex(session, workspace_id=workspace.id)
-        for document in documents:
-            if document.status != DocumentStatus.pending:
-                continue
+        documents, queued_documents = mark_workspace_documents_for_reindex(
+            session,
+            workspace_id=workspace.id,
+        )
+        for document in queued_documents:
             background_tasks.add_task(
                 run_document_job,
                 request.app.state.engine,

@@ -1,3 +1,9 @@
+from sqlmodel import Session
+
+from backend.app.models.document import DocumentStatus
+from backend.app.services.documents import create_document_record
+
+
 def test_upload_document_creates_metadata_and_enqueues_processing(client):
     login = client.post(
         "/api/auth/login",
@@ -307,6 +313,44 @@ def test_reindex_workspace_restores_search_hits_for_all_documents(client):
     assert search_after_second.status_code == 200
     assert search_after_first.json()["items"]
     assert search_after_second.json()["items"]
+
+
+def test_reindex_workspace_does_not_requeue_pending_documents(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    calls: list[int] = []
+
+    with Session(client.app.state.engine) as session:
+        document = create_document_record(
+            session,
+            workspace_id=workspace_id,
+            owner_user_id=login["user"]["id"],
+            filename="pending-notes.txt",
+            content=b"still pending",
+            base_dir=client.app.state.settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.pending
+        session.add(document)
+        session.commit()
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/reindex",
+        headers=headers,
+    )
+
+    assert response.status_code == 202
+    assert response.json()["document_count"] == 1
+    assert calls == []
 
 
 def test_rename_document_moves_storage_and_refreshes_search_metadata(client):

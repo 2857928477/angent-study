@@ -157,15 +157,22 @@ def mark_document_for_reindex(session: Session, *, document: Document) -> Docume
     return document
 
 
-def mark_workspace_documents_for_reindex(session: Session, *, workspace_id: int) -> list[Document]:
+def mark_workspace_documents_for_reindex(
+    session: Session,
+    *,
+    workspace_id: int,
+) -> tuple[list[Document], list[Document]]:
     documents = list_documents(session, workspace_id=workspace_id)
     refreshed_documents: list[Document] = []
+    queued_documents: list[Document] = []
     for document in documents:
         if document.status in {DocumentStatus.pending, DocumentStatus.processing}:
             refreshed_documents.append(document)
             continue
-        refreshed_documents.append(mark_document_for_reindex(session, document=document))
-    return refreshed_documents
+        refreshed = mark_document_for_reindex(session, document=document)
+        refreshed_documents.append(refreshed)
+        queued_documents.append(refreshed)
+    return refreshed_documents, queued_documents
 
 
 def rename_document_record(session: Session, *, document: Document, filename: str, base_dir: Path) -> Document:
