@@ -41,3 +41,4 @@ def test_locate_document_excerpt_tool_returns_located_excerpt() -> None:
     assert result["matched"] is True
     assert "retrieval practice" in result["excerpt"].lower()
     assert result["location"]["storage_path"].endswith("notes.md")
+    assert result["location"]["section_heading"] == ""

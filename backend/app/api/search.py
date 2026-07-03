@@ -9,6 +9,7 @@ from backend.app.api.deps import require_current_user
 from backend.app.models.document import Document
 from backend.app.services.documents import list_documents
 from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
+from backend.app.services.search_service import build_excerpt_location
 from backend.app.services.workspaces import get_workspace_for_owner
 
 router = APIRouter()
@@ -72,6 +73,12 @@ def search_workspace(
         items = []
         for result in results:
             document = documents_by_id.get(result.document_id) or session.get(Document, result.document_id)
+            location = build_excerpt_location(
+                document=document,
+                excerpt=result.text,
+                metadata=result.metadata,
+                base_dir=request.app.state.settings.data_dir,
+            )
             items.append(
                 {
                     "chunk_id": result.chunk_id,
@@ -81,6 +88,9 @@ def search_workspace(
                     "score": result.score,
                     "metadata": result.metadata,
                     "filename": document.filename if document is not None else "",
+                    "storage_path": location["storage_path"],
+                    "section_heading": location["section_heading"],
+                    "section_index": location["section_index"],
                 }
             )
         return {

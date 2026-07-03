@@ -68,3 +68,4 @@ def test_locate_document_excerpt_returns_real_chunk_context(tmp_path: Path) -> N
     assert result["matched"] is True
     assert "retrieval" in result["excerpt"].lower()
     assert result["location"]["storage_path"].endswith("notes.md")
+    assert result["location"]["section_heading"] == "Chapter 2"

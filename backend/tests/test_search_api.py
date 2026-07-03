@@ -68,3 +68,35 @@ def test_search_filters_by_tags_and_file_extension(client):
     payload = response.json()
     assert len(payload["items"]) == 1
     assert payload["items"][0]["filename"] == "outline.md"
+
+
+def test_search_returns_section_heading_for_source_location(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={
+            "files": (
+                "notes.md",
+                b"# Chapter 4\nRetrieval practice is a strong study method.",
+                "text/markdown",
+            )
+        },
+    )
+
+    response = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"]
+    assert payload["items"][0]["section_heading"] == "Chapter 4"
