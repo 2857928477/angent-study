@@ -5,6 +5,7 @@ from sqlmodel import Session
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.services.bootstrap import bootstrap_initial_data
+from backend.app.services.documents import list_documents
 from backend.app.services.documents import create_document_record
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.runtime import build_runtime_services
@@ -22,6 +23,90 @@ def test_scan_import_documents_lists_workspace_files(tmp_path: Path) -> None:
 
     assert result["count"] == 1
     assert result["files"][0].endswith("notes.txt")
+
+
+def test_scan_import_documents_imports_supported_files_into_workspace(tmp_path: Path) -> None:
+    source_root = tmp_path / "incoming"
+    source_root.mkdir(parents=True)
+    (source_root / "notes.md").write_text(
+        "# Chapter 5\nChroma persistence keeps retrieval stable.",
+        encoding="utf-8",
+    )
+    (source_root / "ignore.bin").write_bytes(b"\x00\x01")
+
+    data_dir = tmp_path / "app-data"
+    settings = Settings(data_dir=data_dir)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+
+    result = scan_import_documents(
+        {
+            "root": str(source_root),
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+        }
+    )
+
+    with Session(engine) as session:
+        documents = list_documents(session, workspace_id=1)
+
+    restarted_services = build_runtime_services(settings)
+    search_results = restarted_services.vector_index.search(
+        workspace_id=1,
+        query_embedding=restarted_services.embedder.embed_text("persistence"),
+        top_k=3,
+    )
+    restarted_services.close()
+
+    assert result["imported_count"] == 1
+    assert result["duplicate_count"] == 0
+    assert result["skipped_count"] == 1
+    assert result["documents"][0]["filename"] == "notes.md"
+    assert len(documents) == 1
+    assert documents[0].filename == "notes.md"
+    assert search_results
+    assert search_results[0].document_id == documents[0].id
+
+
+def test_scan_import_documents_reports_duplicates_without_creating_new_documents(tmp_path: Path) -> None:
+    source_root = tmp_path / "incoming"
+    source_root.mkdir(parents=True)
+    (source_root / "notes.txt").write_text("retrieval notes", encoding="utf-8")
+
+    data_dir = tmp_path / "app-data"
+    settings = Settings(data_dir=data_dir)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+
+    first = scan_import_documents(
+        {
+            "root": str(source_root),
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+        }
+    )
+    second = scan_import_documents(
+        {
+            "root": str(source_root),
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+        }
+    )
+
+    with Session(engine) as session:
+        documents = list_documents(session, workspace_id=1)
+
+    assert first["imported_count"] == 1
+    assert second["imported_count"] == 0
+    assert second["duplicate_count"] == 1
+    assert second["documents"][0]["status"] == "completed"
+    assert len(documents) == 1
 
 
 def test_locate_document_excerpt_returns_real_chunk_context(tmp_path: Path) -> None:
