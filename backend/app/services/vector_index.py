@@ -53,6 +53,9 @@ class InMemoryVectorIndex:
         ranked.sort(key=lambda item: item.score, reverse=True)
         return ranked[:top_k]
 
+    def close(self) -> None:
+        return None
+
 
 class ChromaVectorIndex:
     def __init__(self, persist_dir: str) -> None:
@@ -104,6 +107,9 @@ class ChromaVectorIndex:
                 )
             )
         return items
+
+    def close(self) -> None:
+        self._client.close()
 
 
 def _cosine_similarity(left: list[float], right: list[float]) -> float:

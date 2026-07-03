@@ -1,4 +1,10 @@
+import importlib
+import sys
+
+from fastapi.testclient import TestClient
+
 from backend.app.core.config import Settings
+from backend.app.main import build_app
 from backend.app.services.runtime import build_runtime_services
 
 
@@ -63,3 +69,39 @@ def test_runtime_services_uses_openai_embeddings_when_enabled_and_key_present(tm
     assert services.embedding_backend == "openai"
     assert services.embedder.__class__.__name__ == "OpenAIEmbeddingProvider"
     assert services.embedder.base_url == "https://api.deepseek.com"
+
+
+def test_app_shutdown_closes_runtime_services(settings, engine):
+    app = build_app(settings, engine)
+
+    class StubServices:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+
+    services = StubServices()
+    app.state.services = services
+
+    with TestClient(app):
+        pass
+
+    assert services.close_calls == 1
+
+
+def test_main_module_keeps_only_build_app_factory():
+    sys.modules.pop("backend.app.main", None)
+
+    module = importlib.import_module("backend.app.main")
+
+    assert hasattr(module, "build_app")
+    assert not hasattr(module, "app")
+
+
+def test_asgi_module_exposes_application_instance():
+    sys.modules.pop("backend.app.asgi", None)
+
+    module = importlib.import_module("backend.app.asgi")
+
+    assert hasattr(module, "app")

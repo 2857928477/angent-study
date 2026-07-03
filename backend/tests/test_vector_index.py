@@ -1,5 +1,7 @@
+import shutil
+
 from backend.app.services.embeddings import HashEmbeddingProvider
-from backend.app.services.vector_index import InMemoryVectorIndex, VectorChunk
+from backend.app.services.vector_index import ChromaVectorIndex, InMemoryVectorIndex, VectorChunk
 
 
 def test_in_memory_vector_index_ranks_matching_chunk_first() -> None:
@@ -28,3 +30,32 @@ def test_in_memory_vector_index_ranks_matching_chunk_first() -> None:
 
     assert results[0].document_id == 1
 
+
+def test_chroma_vector_index_persists_across_instances_and_releases_files(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="machine learning notes",
+                embedding=embedder.embed_text("machine learning notes"),
+                metadata={"document_path": "workspace-1/notes.md"},
+            )
+        ],
+    )
+    index.close()
+
+    restarted = ChromaVectorIndex(str(persist_dir))
+    results = restarted.search(workspace_id=1, query_embedding=embedder.embed_text("learning"), top_k=1)
+    restarted.close()
+
+    shutil.rmtree(persist_dir)
+
+    assert results[0].document_id == 1
+    assert not persist_dir.exists()

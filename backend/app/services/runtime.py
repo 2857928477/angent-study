@@ -22,6 +22,9 @@ class RuntimeServices:
     chat_provider: OpenAIChatProvider
     rerank_provider: OpenAIRerankProvider
 
+    def close(self) -> None:
+        self.vector_index.close()
+
 
 def build_runtime_services(settings: Settings) -> RuntimeServices:
     runtime_paths = build_runtime_paths(settings)

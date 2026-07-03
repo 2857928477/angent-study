@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from backend.app.api.auth import router as auth_router
@@ -17,7 +19,15 @@ def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     settings = settings or Settings()
     engine = engine or build_engine(settings)
     create_db_and_tables(engine)
-    app = FastAPI(title=settings.app_name)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            app.state.services.close()
+
+    app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
     app.state.services = build_runtime_services(settings)
@@ -30,6 +40,3 @@ def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     app.include_router(documents_router, prefix="/api", tags=["documents"])
     app.include_router(search_router, prefix="/api", tags=["search"])
     return app
-
-
-app = build_app()

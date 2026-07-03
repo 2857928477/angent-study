@@ -23,6 +23,8 @@ EMBEDDING_PROVIDER=hash
 
 If `OPENAI_API_KEY` is empty, the backend keeps running with local fallback providers. The default DeepSeek-first setup keeps embeddings on the local `hash` backend until you configure a compatible remote embedding service.
 
+Vector index storage defaults to persistent Chroma. The backend stores SQLite facts under `data/learning_assistant.sqlite3` and Chroma index data under `data/chroma`. To override this during local debugging, set `VECTOR_STORE_BACKEND=memory`.
+
 ## Frontend
 
 ```bash
@@ -36,5 +38,5 @@ npm run build
 
 ```bash
 cd backend
-uvicorn app.main:app --reload
+uvicorn app.asgi:app --reload
 ```

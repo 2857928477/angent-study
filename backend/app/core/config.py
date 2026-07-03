@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     openai_chat_model: str = "deepseek-v4-flash"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_rerank_model: str = "deepseek-v4-flash"
-    vector_store_backend: Literal["memory", "chroma"] = "memory"
+    vector_store_backend: Literal["memory", "chroma"] = "chroma"
     ocr_enabled: bool = True
     ocr_language: str = "ch"
 
