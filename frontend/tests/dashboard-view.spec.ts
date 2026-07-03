@@ -610,3 +610,54 @@ test('searches workspace with tag and extension filters', async () => {
     }),
   )
 })
+
+test('searches current document when current document scope is enabled', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  ;(wrapper.vm as any).limitKnowledgeSearchToCurrentDocument = true
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect(mockedApi.get).toHaveBeenLastCalledWith(
+    '/workspaces/1/search',
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+      params: expect.objectContaining({
+        q: 'retrieval',
+        mode: 'hybrid',
+        document_id: 9,
+      }),
+    }),
+  )
+})

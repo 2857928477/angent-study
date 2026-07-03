@@ -84,6 +84,13 @@
               placeholder="扩展名，例如 md"
               clearable
             />
+            <el-button
+              :disabled="!documentDetail"
+              :type="limitKnowledgeSearchToCurrentDocument ? 'primary' : 'default'"
+              @click="toggleKnowledgeSearchScope"
+            >
+              当前文档
+            </el-button>
             <el-select v-model="searchMode" placeholder="检索模式" style="width: 140px">
               <el-option label="混合检索" value="hybrid" />
               <el-option label="语义检索" value="semantic" />
@@ -288,6 +295,7 @@ const tagDraft = ref('')
 const knowledgeQuery = ref('')
 const knowledgeTagFilter = ref('')
 const knowledgeExtensionFilter = ref('')
+const limitKnowledgeSearchToCurrentDocument = ref(false)
 const searchMode = ref<'hybrid' | 'semantic' | 'keyword'>('hybrid')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
@@ -452,6 +460,7 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   searchResults.value = []
   knowledgeTagFilter.value = ''
   knowledgeExtensionFilter.value = ''
+  limitKnowledgeSearchToCurrentDocument.value = false
   isDetailOpen.value = false
   await loadDocuments()
 }
@@ -462,6 +471,11 @@ async function openDocumentDetail(documentId: number) {
 
 function parseTags(input: string) {
   return [...new Set(input.split(',').map((item) => item.trim()).filter(Boolean))]
+}
+
+function toggleKnowledgeSearchScope() {
+  if (!documentDetail.value) return
+  limitKnowledgeSearchToCurrentDocument.value = !limitKnowledgeSearchToCurrentDocument.value
 }
 
 async function runKnowledgeSearch() {
@@ -481,6 +495,9 @@ async function runKnowledgeSearch() {
         mode: searchMode.value,
         ...(tags.length ? { tags } : {}),
         ...(fileExtension ? { file_extension: fileExtension } : {}),
+        ...(limitKnowledgeSearchToCurrentDocument.value && documentDetail.value
+          ? { document_id: documentDetail.value.id }
+          : {}),
       },
     })
     searchResults.value = data.items
@@ -639,6 +656,7 @@ watch(isDetailOpen, (open) => {
   documentDetail.value = null
   filenameDraft.value = ''
   tagDraft.value = ''
+  limitKnowledgeSearchToCurrentDocument.value = false
   syncStatusPolling()
 })
 
@@ -648,6 +666,7 @@ defineExpose({
   filteredDocuments,
   filenameDraft,
   isDetailOpen,
+  limitKnowledgeSearchToCurrentDocument,
   knowledgeExtensionFilter,
   knowledgeQuery,
   knowledgeTagFilter,
@@ -665,6 +684,7 @@ defineExpose({
   openDocumentDetail,
   refreshDocuments,
   saveTags,
+  toggleKnowledgeSearchScope,
   uploadDocuments,
 })
 </script>
