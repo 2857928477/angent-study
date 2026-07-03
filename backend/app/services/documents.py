@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +18,12 @@ def calculate_file_hash(content: bytes) -> str:
 def ensure_document_storage_root(base_dir: Path, storage_path: Path) -> Path:
     full_path = base_dir / storage_path
     full_path.parent.mkdir(parents=True, exist_ok=True)
+    return full_path
+
+
+def _resolve_document_storage_path(base_dir: Path, storage_path: str) -> Path:
+    full_path = (base_dir / Path(storage_path)).resolve()
+    full_path.relative_to(base_dir.resolve())
     return full_path
 
 
@@ -134,3 +141,18 @@ def create_document_record(
 def list_documents(session: Session, *, workspace_id: int) -> list[Document]:
     statement = select(Document).where(Document.workspace_id == workspace_id).order_by(Document.id.desc())
     return list(session.exec(statement).all())
+
+
+def delete_document_record(session: Session, *, document: Document, base_dir: Path, vector_index) -> None:
+    vector_index.delete_document(workspace_id=document.workspace_id, document_id=document.id)
+
+    if document.storage_path:
+        storage_path = _resolve_document_storage_path(base_dir, document.storage_path)
+        document_root = storage_path.parent.parent
+        if document_root.exists():
+            shutil.rmtree(document_root)
+        elif storage_path.exists():
+            storage_path.unlink()
+
+    session.delete(document)
+    session.commit()

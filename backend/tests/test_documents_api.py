@@ -127,6 +127,66 @@ def test_upload_same_filename_with_new_content_updates_existing_document(client)
     assert len(listing.json()["items"]) == 1
 
 
+def test_delete_document_removes_detail_storage_and_search_hits(client):
+    from pathlib import Path
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    upload = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval and embeddings", "text/plain")},
+    )
+    document = upload.json()["documents"][0]
+    storage_path = Path(client.app.state.settings.data_dir) / document["storage_path"]
+
+    detail_before = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+    )
+    search_before = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "embeddings"},
+    )
+
+    assert detail_before.status_code == 200
+    assert search_before.status_code == 200
+    assert search_before.json()["items"]
+    assert storage_path.exists()
+
+    response = client.delete(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+    )
+    detail_after = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+    )
+    search_after = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "embeddings"},
+    )
+    listing_after = client.get(
+        f"/api/workspaces/{workspace_id}/documents",
+        headers=headers,
+    )
+
+    assert response.status_code == 204
+    assert detail_after.status_code == 404
+    assert search_after.status_code == 200
+    assert search_after.json()["items"] == []
+    assert listing_after.status_code == 200
+    assert listing_after.json()["items"] == []
+    assert not storage_path.exists()
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 

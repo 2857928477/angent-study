@@ -12,7 +12,7 @@ from backend.app.schemas.document import (
     DocumentUpdateRequest,
 )
 from backend.app.services.documents_detail import build_document_preview, get_document_with_access, update_document_tags
-from backend.app.services.documents import create_document_record, list_documents
+from backend.app.services.documents import create_document_record, delete_document_record, list_documents
 from backend.app.services.workspaces import get_workspace_for_owner
 from backend.app.workers.document_jobs import run_document_job
 
@@ -85,6 +85,25 @@ def update_workspace_document(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
         document = update_document_tags(session, document=document, tags=payload.tags)
         return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
+
+
+@router.delete("/workspaces/{workspace_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_workspace_document(workspace_id: int, document_id: int, request: Request) -> None:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        document = get_document_with_access(session, document_id=document_id, workspace_id=workspace.id)
+        if document is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        delete_document_record(
+            session,
+            document=document,
+            base_dir=request.app.state.settings.data_dir,
+            vector_index=request.app.state.services.vector_index,
+        )
+        return None
 
 
 @router.post("/workspaces/{workspace_id}/documents/upload", response_model=dict, status_code=status.HTTP_202_ACCEPTED)

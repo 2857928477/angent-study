@@ -11,6 +11,7 @@ vi.mock('../src/api', () => ({
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
+    delete: vi.fn(),
   },
 }))
 
@@ -76,6 +77,7 @@ beforeEach(() => {
   mockedApi.get.mockReset()
   mockedApi.post.mockReset()
   mockedApi.patch.mockReset()
+  mockedApi.delete.mockReset()
 })
 
 afterEach(() => {
@@ -321,4 +323,46 @@ test('filters documents by keyword and status', async () => {
 
   expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
   expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('scan.png')
+})
+
+test('deletes current document and closes detail drawer', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nOverview',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+  mockedApi.delete.mockResolvedValueOnce({})
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  await (wrapper.vm as any).deleteDocument()
+  await flushPromises()
+
+  expect(mockedApi.delete).toHaveBeenCalledWith(
+    '/workspaces/1/documents/9',
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).documents).toEqual([])
+  expect((wrapper.vm as any).documentDetail).toBeNull()
+  expect((wrapper.vm as any).isDetailOpen).toBe(false)
 })

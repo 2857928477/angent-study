@@ -175,6 +175,9 @@
       </div>
       <template #footer>
         <div class="detail-footer">
+          <el-button type="danger" plain :loading="isDeletingDocument" @click="deleteDocument">
+            删除文档
+          </el-button>
           <el-button @click="isDetailOpen = false">关闭</el-button>
           <el-button type="primary" :loading="isSavingTags" @click="saveTags">保存标签</el-button>
         </div>
@@ -200,6 +203,7 @@ const isDetailOpen = ref(false)
 const isLoadingDocuments = ref(false)
 const isLoadingDetail = ref(false)
 const isSavingTags = ref(false)
+const isDeletingDocument = ref(false)
 const tagDraft = ref('')
 const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
@@ -377,6 +381,24 @@ async function saveTags() {
   }
 }
 
+async function deleteDocument() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+
+  const documentId = documentDetail.value.id
+  isDeletingDocument.value = true
+  try {
+    await api.delete(`/workspaces/${selectedWorkspaceId.value}/documents/${documentId}`, {
+      headers: authHeader(),
+    })
+    documents.value = documents.value.filter((document) => document.id !== documentId)
+    documentDetail.value = null
+    isDetailOpen.value = false
+  } finally {
+    isDeletingDocument.value = false
+    syncStatusPolling()
+  }
+}
+
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
 
@@ -432,9 +454,11 @@ defineExpose({
   documents,
   documentDetail,
   filteredDocuments,
+  isDetailOpen,
   searchKeyword,
   statusFilter,
   tagDraft,
+  deleteDocument,
   loadDocuments,
   openDocumentDetail,
   refreshDocuments,
