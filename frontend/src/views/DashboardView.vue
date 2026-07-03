@@ -115,7 +115,7 @@
             </div>
             <div>
               <span>OCR</span>
-              <strong>{{ documentDetail.ocr_required ? '需要触发' : '无需触发' }}</strong>
+              <strong>{{ documentDetail.ocr_required ? '需要处理' : '无需处理' }}</strong>
             </div>
             <div>
               <span>页数</span>
@@ -171,10 +171,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { UploadRequestOptions } from 'element-plus'
 import { api, type DocumentDetail, type DocumentSummary, type Workspace } from '../api'
 import { useSessionStore } from '../stores/session'
+
+const STATUS_POLL_MS = 2000
 
 const session = useSessionStore()
 const workspaces = ref<Workspace[]>([])
@@ -186,9 +188,15 @@ const isLoadingDocuments = ref(false)
 const isLoadingDetail = ref(false)
 const isSavingTags = ref(false)
 const tagDraft = ref('')
+const statusPollTimer = ref<number | null>(null)
+const isPollingStatus = ref(false)
+
+function isDocumentProcessing(status: string | null | undefined) {
+  return status === 'pending' || status === 'processing'
+}
 
 const processingCount = computed(() =>
-  documents.value.filter((document) => document.status !== 'completed').length,
+  documents.value.filter((document) => isDocumentProcessing(document.status)).length,
 )
 
 const ocrErrorMessage = computed(() => {
@@ -212,7 +220,33 @@ function statusLabel(status: string) {
   if (status === 'completed') return '已完成'
   if (status === 'processing') return '处理中'
   if (status === 'failed') return '失败'
+  if (status === 'pending') return '排队中'
   return status
+}
+
+function clearStatusPolling() {
+  if (statusPollTimer.value !== null) {
+    window.clearInterval(statusPollTimer.value)
+    statusPollTimer.value = null
+  }
+}
+
+function shouldPollDocumentState() {
+  return (
+    documents.value.some((document) => isDocumentProcessing(document.status)) ||
+    isDocumentProcessing(documentDetail.value?.status)
+  )
+}
+
+function syncStatusPolling() {
+  if (!shouldPollDocumentState()) {
+    clearStatusPolling()
+    return
+  }
+  if (statusPollTimer.value !== null) return
+  statusPollTimer.value = window.setInterval(() => {
+    void pollDocumentState()
+  }, STATUS_POLL_MS)
 }
 
 async function loadWorkspaces() {
@@ -223,11 +257,13 @@ async function loadWorkspaces() {
     workspaces.value.find((item) => item.id === selectedWorkspaceId.value) ?? null
 }
 
-async function loadDocuments() {
+async function loadDocuments({ syncPolling = true }: { syncPolling?: boolean } = {}) {
   if (!selectedWorkspaceId.value) {
     documents.value = []
+    if (syncPolling) syncStatusPolling()
     return
   }
+
   isLoadingDocuments.value = true
   try {
     const { data } = await api.get(`/workspaces/${selectedWorkspaceId.value}/documents`, {
@@ -236,22 +272,16 @@ async function loadDocuments() {
     documents.value = data.items
   } finally {
     isLoadingDocuments.value = false
+    if (syncPolling) syncStatusPolling()
   }
 }
 
-async function refreshDocuments() {
-  await loadDocuments()
-}
-
-async function handleWorkspaceChange(workspaceId: number | null) {
-  session.currentWorkspace = workspaces.value.find((item) => item.id === workspaceId) ?? null
-  documentDetail.value = null
-  isDetailOpen.value = false
-  await loadDocuments()
-}
-
-async function openDocumentDetail(documentId: number) {
+async function loadDocumentDetail(
+  documentId: number,
+  { open = false, syncPolling = true }: { open?: boolean; syncPolling?: boolean } = {},
+) {
   if (!selectedWorkspaceId.value) return
+
   isLoadingDetail.value = true
   try {
     const { data } = await api.get(
@@ -260,10 +290,32 @@ async function openDocumentDetail(documentId: number) {
     )
     documentDetail.value = data
     tagDraft.value = data.tags.join(', ')
-    isDetailOpen.value = true
+    if (open) {
+      isDetailOpen.value = true
+    }
   } finally {
     isLoadingDetail.value = false
+    if (syncPolling) syncStatusPolling()
   }
+}
+
+async function refreshDocuments() {
+  await loadDocuments()
+  if (documentDetail.value && isDetailOpen.value) {
+    await loadDocumentDetail(documentDetail.value.id)
+  }
+}
+
+async function handleWorkspaceChange(workspaceId: number | null) {
+  session.currentWorkspace = workspaces.value.find((item) => item.id === workspaceId) ?? null
+  clearStatusPolling()
+  documentDetail.value = null
+  isDetailOpen.value = false
+  await loadDocuments()
+}
+
+async function openDocumentDetail(documentId: number) {
+  await loadDocumentDetail(documentId, { open: true })
 }
 
 function parseTags(input: string) {
@@ -272,6 +324,7 @@ function parseTags(input: string) {
 
 async function saveTags() {
   if (!selectedWorkspaceId.value || !documentDetail.value) return
+
   isSavingTags.value = true
   try {
     const payload = { tags: parseTags(tagDraft.value) }
@@ -287,11 +340,13 @@ async function saveTags() {
     )
   } finally {
     isSavingTags.value = false
+    syncStatusPolling()
   }
 }
 
 async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   if (!selectedWorkspaceId.value) return
+
   const formData = new FormData()
   formData.append('files', options.file)
   await api.post(`/workspaces/${selectedWorkspaceId.value}/documents/upload`, formData, {
@@ -303,9 +358,41 @@ async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
   await loadDocuments()
 }
 
+async function pollDocumentState() {
+  if (isPollingStatus.value || !selectedWorkspaceId.value) return
+  if (!shouldPollDocumentState()) {
+    clearStatusPolling()
+    return
+  }
+
+  isPollingStatus.value = true
+  try {
+    await loadDocuments({ syncPolling: false })
+    if (documentDetail.value && isDetailOpen.value) {
+      await loadDocumentDetail(documentDetail.value.id, { syncPolling: false })
+    }
+  } finally {
+    isPollingStatus.value = false
+    syncStatusPolling()
+  }
+}
+
 onMounted(async () => {
   await loadWorkspaces()
   await loadDocuments()
+})
+
+onUnmounted(() => {
+  clearStatusPolling()
+})
+
+watch(isDetailOpen, (open) => {
+  if (open) {
+    syncStatusPolling()
+    return
+  }
+  documentDetail.value = null
+  syncStatusPolling()
 })
 
 defineExpose({

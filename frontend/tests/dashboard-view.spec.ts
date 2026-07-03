@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import DashboardView from '../src/views/DashboardView.vue'
 import { api } from '../src/api'
@@ -76,6 +76,10 @@ beforeEach(() => {
   mockedApi.get.mockReset()
   mockedApi.post.mockReset()
   mockedApi.patch.mockReset()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 test('loads document detail and saves tags', async () => {
@@ -205,4 +209,85 @@ test('shows failure metadata for failed OCR document detail', async () => {
   await flushPromises()
 
   expect(wrapper.text()).toContain('ocr failed')
+})
+
+test('polls document list while there are pending documents', async () => {
+  vi.useFakeTimers()
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'pending' })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'completed' })],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documents[0].status).toBe('pending')
+
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+
+  expect((wrapper.vm as any).documents[0].status).toBe('completed')
+
+  wrapper.unmount()
+})
+
+test('polls open document detail until processing completes', async () => {
+  vi.useFakeTimers()
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'pending' })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({ status: 'pending' }),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '',
+        preview_sections: [],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'completed' })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({ status: 'completed' }),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: 'Updated preview text',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.status).toBe('pending')
+
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.status).toBe('completed')
+  expect((wrapper.vm as any).documentDetail.preview_excerpt).toBe('Updated preview text')
+
+  wrapper.unmount()
 })
