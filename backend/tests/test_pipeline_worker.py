@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlmodel import Session, select
 
@@ -9,6 +10,8 @@ from backend.app.services.bootstrap import bootstrap_initial_data
 from backend.app.services.documents import create_document_record
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.extractors import PlainTextExtractor
+from backend.app.services import ocr as ocr_module
+from backend.app.services.ocr import PaddleOcrProvider
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.vector_index import InMemoryVectorIndex
 from backend.app.workers.document_jobs import process_document_job
@@ -41,6 +44,59 @@ class StubOcrProvider:
         if self.error is not None:
             raise RuntimeError(self.error)
         return self.pdf_text
+
+
+def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_output(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    class FakeSavedImage:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def save(self, path: str) -> None:
+            Path(path).write_text(self.label, encoding="utf-8")
+
+    class FakeBitmap:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def to_pil(self) -> FakeSavedImage:
+            return FakeSavedImage(self.label)
+
+    class FakePage:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def render(self) -> FakeBitmap:
+            return FakeBitmap(self.label)
+
+    class FakePdfDocument:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def __iter__(self):
+            return iter((FakePage("page-1"), FakePage("page-2")))
+
+    monkeypatch.setattr(
+        ocr_module,
+        "pypdfium2",
+        SimpleNamespace(PdfDocument=FakePdfDocument),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        PaddleOcrProvider,
+        "extract_text",
+        lambda self, path: calls.append(path.name) or {"page-1.png": "first page", "page-2.png": "second page"}[path.name],
+    )
+
+    provider = PaddleOcrProvider()
+    result = provider.extract_pdf_text(tmp_path / "scan.pdf")
+
+    assert calls == ["page-1.png", "page-2.png"]
+    assert result == "first page\n\nsecond page"
 
 
 def test_document_processing_pipeline_completes_text_document(tmp_path: Path) -> None:
@@ -186,6 +242,44 @@ def test_document_processing_pipeline_falls_back_to_ocr_for_scanned_pdf(tmp_path
     assert refreshed.extra_metadata["ocr_error"] is None
     assert refreshed.extra_metadata["extracted_text"].startswith("# OCR PDF")
     assert ocr_provider.pdf_calls == 1
+
+
+def test_document_processing_pipeline_marks_failed_when_scanned_pdf_ocr_errors(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    index = InMemoryVectorIndex()
+    pipeline = DocumentProcessingPipeline(
+        extractor=StubExtractor(""),
+        embedder=HashEmbeddingProvider(dimension=8),
+        vector_index=index,
+        ocr_provider=StubOcrProvider(error="pdf ocr failed"),
+    )
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="scan.pdf",
+            content=b"%PDF-1.7 scanned",
+            base_dir=settings.data_dir,
+            mime_type="application/pdf",
+        )
+
+    with Session(engine) as session:
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document.id,
+            base_dir=settings.data_dir,
+        )
+        refreshed = session.get(Document, document.id)
+
+    assert refreshed.status == DocumentStatus.failed
+    assert refreshed.extra_metadata["ocr_used"] is True
+    assert refreshed.extra_metadata["ocr_error"] == "pdf ocr failed"
 
 
 def test_document_processing_pipeline_marks_failed_when_ocr_errors(tmp_path: Path) -> None:

@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from paddleocr import PaddleOCR
+import pypdfium2
 
 
 class OcrProvider(Protocol):
     def extract_text(self, path: Path) -> str:
+        ...
+
+    def extract_pdf_text(self, path: Path) -> str:
         ...
 
 
@@ -38,3 +43,15 @@ class PaddleOcrProvider:
                 if text:
                     lines.append(text)
         return "\n".join(lines).strip()
+
+    def extract_pdf_text(self, path: Path) -> str:
+        pdf = pypdfium2.PdfDocument(str(path))
+        page_texts: list[str] = []
+        with TemporaryDirectory() as temp_dir:
+            for page_index, page in enumerate(pdf, start=1):
+                image_path = Path(temp_dir) / f"page-{page_index}.png"
+                page.render().to_pil().save(str(image_path))
+                text = self.extract_text(image_path).strip()
+                if text:
+                    page_texts.append(text)
+        return "\n\n".join(page_texts).strip()
