@@ -18,6 +18,7 @@ from backend.app.services.documents import (
     delete_document_record,
     list_documents,
     mark_document_for_reindex,
+    mark_workspace_documents_for_reindex,
     rename_document_record,
 )
 from backend.app.services.workspaces import get_workspace_for_owner
@@ -111,6 +112,35 @@ def delete_workspace_document(workspace_id: int, document_id: int, request: Requ
             vector_index=request.app.state.services.vector_index,
         )
         return None
+
+
+@router.post(
+    "/workspaces/{workspace_id}/documents/reindex",
+    response_model=dict,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def reindex_workspace_documents(
+    workspace_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        documents = mark_workspace_documents_for_reindex(session, workspace_id=workspace.id)
+        for document in documents:
+            if document.status != DocumentStatus.pending:
+                continue
+            background_tasks.add_task(
+                run_document_job,
+                request.app.state.engine,
+                services=request.app.state.services,
+                document_id=document.id,
+                base_dir=request.app.state.settings.data_dir,
+            )
+        return {"status": "pending", "document_count": len(documents)}
 
 
 @router.post(

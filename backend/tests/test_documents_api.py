@@ -242,6 +242,73 @@ def test_reindex_document_restores_search_hits_from_stored_file(client):
     assert search_after.json()["items"]
 
 
+def test_reindex_workspace_restores_search_hits_for_all_documents(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    first = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"semantic retrieval pipeline", "text/plain")},
+    ).json()["documents"][0]
+    second = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("outline.md", b"# Chapter 2\ncitation tracing matters", "text/markdown")},
+    ).json()["documents"][0]
+
+    client.app.state.services.vector_index.delete_document(
+        workspace_id=workspace_id,
+        document_id=first["id"],
+    )
+    client.app.state.services.vector_index.delete_document(
+        workspace_id=workspace_id,
+        document_id=second["id"],
+    )
+
+    search_without_index_first = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval"},
+    )
+    search_without_index_second = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "citation"},
+    )
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/reindex",
+        headers=headers,
+    )
+    search_after_first = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval"},
+    )
+    search_after_second = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "citation"},
+    )
+
+    assert search_without_index_first.status_code == 200
+    assert search_without_index_second.status_code == 200
+    assert search_without_index_first.json()["items"] == []
+    assert search_without_index_second.json()["items"] == []
+    assert response.status_code == 202
+    assert response.json()["status"] == "pending"
+    assert response.json()["document_count"] == 2
+    assert search_after_first.status_code == 200
+    assert search_after_second.status_code == 200
+    assert search_after_first.json()["items"]
+    assert search_after_second.json()["items"]
+
+
 def test_rename_document_moves_storage_and_refreshes_search_metadata(client):
     from pathlib import Path
 
