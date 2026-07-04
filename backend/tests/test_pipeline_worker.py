@@ -1,3 +1,5 @@
+import importlib
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,6 +48,23 @@ class StubOcrProvider:
         if self.error is not None:
             raise RuntimeError(self.error)
         return self.pdf_text
+
+
+def test_ocr_module_import_does_not_require_paddleocr_until_engine_is_requested(monkeypatch) -> None:
+    sys.modules.pop("backend.app.services.ocr", None)
+    real_import = __import__
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "paddleocr":
+            raise ImportError("paddleocr unavailable")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr("builtins.__import__", guarded_import)
+
+    module = importlib.import_module("backend.app.services.ocr")
+    provider = module.PaddleOcrProvider()
+
+    assert provider.language == "ch"
 
 
 def test_paddle_ocr_provider_uses_textline_orientation_initialization(monkeypatch) -> None:

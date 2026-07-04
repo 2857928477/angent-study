@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Protocol
+from typing import Any, Protocol
 
-from paddleocr import PaddleOCR
 import pypdfium2
+
+PaddleOCR = None
 
 
 class OcrProvider(Protocol):
@@ -20,9 +21,14 @@ class OcrProvider(Protocol):
 @dataclass(slots=True)
 class PaddleOcrProvider:
     language: str = "ch"
-    _engine: PaddleOCR | None = field(init=False, default=None, repr=False)
+    _engine: Any | None = field(init=False, default=None, repr=False)
 
-    def _get_engine(self) -> PaddleOCR:
+    def _get_engine(self):
+        global PaddleOCR
+        if PaddleOCR is None:
+            from paddleocr import PaddleOCR as PaddleOCRClass
+
+            PaddleOCR = PaddleOCRClass
         if self._engine is None:
             self._engine = PaddleOCR(use_textline_orientation=True, lang=self.language)
         return self._engine
