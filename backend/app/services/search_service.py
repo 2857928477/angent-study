@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from backend.app.models.document import Document
+from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.extractors import extract_text_from_document
 from backend.app.services.ingestion import split_into_sections
 
@@ -21,10 +21,36 @@ def locate_best_excerpt(
 ) -> dict:
     query_embedding = embedder.embed_text(query)
     results = vector_index.search(workspace_id=workspace_id, query_embedding=query_embedding, top_k=20)
+    document = session.get(Document, document_id) if session is not None else None
+    if session is not None and document is None:
+        return {
+            "document_id": document_id,
+            "query": query,
+            "matched": False,
+            "excerpt": "",
+            "score": 0.0,
+            "location": {
+                "chunk_id": "",
+                **build_excerpt_location(document=None, excerpt="", metadata={}, base_dir=base_dir),
+                "metadata": {},
+            },
+        }
+    if document is not None and document.status != DocumentStatus.completed:
+        return {
+            "document_id": document_id,
+            "query": query,
+            "matched": False,
+            "excerpt": "",
+            "score": 0.0,
+            "location": {
+                "chunk_id": "",
+                **build_excerpt_location(document=document, excerpt="", metadata={}, base_dir=base_dir),
+                "metadata": {},
+            },
+        }
     for result in results:
         if result.document_id != document_id:
             continue
-        document = session.get(Document, document_id) if session is not None else None
         location = build_excerpt_location(
             document=document,
             excerpt=result.text,
@@ -39,7 +65,6 @@ def locate_best_excerpt(
             "score": result.score,
             "location": {"chunk_id": result.chunk_id, **location, "metadata": result.metadata},
         }
-    document = session.get(Document, document_id) if session is not None else None
     return {
         "document_id": document_id,
         "query": query,

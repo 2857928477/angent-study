@@ -7,6 +7,8 @@ from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.services.bootstrap import bootstrap_initial_data
 from backend.app.services.documents import list_documents
 from backend.app.services.documents import create_document_record
+from backend.app.models.document import Document
+from backend.app.models.document import DocumentStatus
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.runtime import build_runtime_services
 from backend.app.workers.document_jobs import process_document_job
@@ -154,3 +156,108 @@ def test_locate_document_excerpt_returns_real_chunk_context(tmp_path: Path) -> N
     assert "retrieval" in result["excerpt"].lower()
     assert result["location"]["storage_path"].endswith("notes.md")
     assert result["location"]["section_heading"] == "Chapter 2"
+
+
+def test_locate_document_excerpt_rejects_non_completed_documents(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+    pipeline = DocumentProcessingPipeline(
+        extractor=services.extractor,
+        embedder=services.embedder,
+        vector_index=services.vector_index,
+    )
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            content=b"# Chapter 2\nEmbedding retrieval is important for study assistants.",
+            base_dir=settings.data_dir,
+            mime_type="text/markdown",
+        )
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document.id,
+            base_dir=settings.data_dir,
+        )
+        document_id = document.id
+        stored = session.get(Document, document.id)
+        assert stored is not None
+        stored.status = DocumentStatus.pending
+        session.add(stored)
+        session.commit()
+
+    result = locate_document_excerpt(
+        {
+            "document_id": document_id,
+            "query": "retrieval",
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+            "vector_index": services.vector_index,
+            "embedder": services.embedder,
+        }
+    )
+
+    assert result["document_id"] == document_id
+    assert result["matched"] is False
+    assert result["excerpt"] == ""
+
+
+def test_locate_document_excerpt_rejects_deleted_documents_with_persisted_chunks(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+    pipeline = DocumentProcessingPipeline(
+        extractor=services.extractor,
+        embedder=services.embedder,
+        vector_index=services.vector_index,
+    )
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            content=b"# Chapter 6\nPersisted chunks must not outlive deleted documents.",
+            base_dir=settings.data_dir,
+            mime_type="text/markdown",
+        )
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document.id,
+            base_dir=settings.data_dir,
+        )
+        document_id = document.id
+        stored = session.get(Document, document_id)
+        assert stored is not None
+        session.delete(stored)
+        session.commit()
+
+    services.close()
+    restarted_services = build_runtime_services(settings)
+    result = locate_document_excerpt(
+        {
+            "document_id": document_id,
+            "query": "persisted chunks",
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+            "vector_index": restarted_services.vector_index,
+            "embedder": restarted_services.embedder,
+        }
+    )
+    restarted_services.close()
+
+    assert result["document_id"] == document_id
+    assert result["matched"] is False
+    assert result["excerpt"] == ""
+    assert result["location"]["storage_path"] == ""
