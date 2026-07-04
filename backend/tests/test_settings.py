@@ -32,3 +32,15 @@ def test_settings_default_to_local_chat_and_rerank_providers(tmp_path: Path) -> 
 
     assert settings.chat_provider == "local"
     assert settings.rerank_provider == "local"
+
+
+def test_env_example_matches_local_provider_defaults() -> None:
+    env_lines = Path(".env.example").read_text(encoding="utf-8").splitlines()
+    values = dict(
+        line.split("=", 1)
+        for line in env_lines
+        if line and not line.lstrip().startswith("#") and "=" in line
+    )
+
+    assert values["CHAT_PROVIDER"] == "local"
+    assert values["RERANK_PROVIDER"] == "local"
