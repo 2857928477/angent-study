@@ -25,3 +25,10 @@ def test_settings_default_to_deepseek_openai_compatible_base_url(tmp_path: Path)
     settings = Settings(data_dir=tmp_path)
 
     assert settings.openai_base_url == "https://api.deepseek.com"
+
+
+def test_settings_default_to_local_chat_and_rerank_providers(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+
+    assert settings.chat_provider == "local"
+    assert settings.rerank_provider == "local"
