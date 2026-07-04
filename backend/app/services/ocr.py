@@ -24,7 +24,7 @@ class PaddleOcrProvider:
 
     def _get_engine(self) -> PaddleOCR:
         if self._engine is None:
-            self._engine = PaddleOCR(use_angle_cls=True, lang=self.language)
+            self._engine = PaddleOCR(use_textline_orientation=True, lang=self.language)
         return self._engine
 
     def extract_text(self, path: Path) -> str:

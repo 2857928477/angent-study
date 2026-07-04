@@ -1,3 +1,8 @@
+from sqlmodel import Session
+
+from backend.app.models.document import Document, DocumentStatus
+
+
 def test_search_returns_uploaded_document(client):
     login = client.post(
         "/api/auth/login",
@@ -100,3 +105,34 @@ def test_search_returns_section_heading_for_source_location(client):
     payload = response.json()
     assert payload["items"]
     assert payload["items"][0]["section_heading"] == "Chapter 4"
+
+
+def test_search_excludes_non_completed_documents_with_stale_chunks(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    document = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval checkpoint text", "text/plain")},
+    ).json()["documents"][0]
+
+    with Session(client.app.state.engine) as session:
+        stored = session.get(Document, document["id"])
+        assert stored is not None
+        stored.status = DocumentStatus.pending
+        session.add(stored)
+        session.commit()
+
+    response = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "checkpoint"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []

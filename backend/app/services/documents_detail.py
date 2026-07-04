@@ -18,24 +18,36 @@ def get_document_with_access(session: Session, *, document_id: int, workspace_id
 
 def build_document_preview(document: Document, *, base_dir: Path) -> dict:
     file_path = base_dir / document.storage_path
-    text = ""
-    if file_path.exists():
-        if document.extra_metadata.get("ocr_used") and isinstance(document.extra_metadata.get("extracted_text"), str):
-            text = str(document.extra_metadata["extracted_text"])
-        else:
-            try:
-                text = extract_text_from_document(file_path, mime_type=document.mime_type)
-            except Exception:
-                text = ""
+    cached_text = document.extra_metadata.get("extracted_text")
+    if isinstance(cached_text, str) and cached_text.strip():
+        text = cached_text
+    elif file_path.exists():
+        try:
+            text = extract_text_from_document(file_path, mime_type=document.mime_type)
+        except Exception:
+            text = ""
+    else:
+        text = ""
     sections = split_into_sections(text)
     file_bytes = file_path.read_bytes() if file_path.exists() else b""
     document_kind = classify_document_kind(document.filename, file_bytes, mime_type=document.mime_type)
+    ocr_required = _compute_ocr_required(document=document, document_kind=document_kind, preview_text=text)
     return {
         "document_kind": document_kind,
-        "ocr_required": document_kind in {"pdf", "image", "unknown"},
+        "ocr_required": ocr_required,
         "preview_excerpt": text[:1000],
         "preview_sections": [section.heading for section in sections[:8]],
     }
+
+
+def _compute_ocr_required(*, document: Document, document_kind: str, preview_text: str) -> bool:
+    if document_kind == "image":
+        return True
+    if document_kind == "pdf":
+        if bool(document.extra_metadata.get("ocr_used")):
+            return True
+        return not preview_text.strip()
+    return document_kind == "unknown"
 
 
 def update_document_tags(session: Session, *, document: Document, tags: list[str]) -> Document:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from backend.app.models.document import Document
+from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.vector_index import SearchResult, VectorChunk
 
 SearchMode = Literal["semantic", "keyword", "hybrid"]
@@ -103,6 +103,8 @@ def filter_search_results(
     for result in results:
         document = documents_by_id.get(result.document_id)
         if document is None:
+            continue
+        if document.status != DocumentStatus.completed:
             continue
         if document_id is not None and document.id != document_id:
             continue
