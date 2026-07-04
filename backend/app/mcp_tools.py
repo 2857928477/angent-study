@@ -52,21 +52,11 @@ def locate_document_excerpt(arguments: dict) -> dict:
     vector_index = arguments.get("vector_index")
     embedder = arguments.get("embedder")
     data_dir = Path(arguments.get("data_dir", "data"))
+    settings = Settings(data_dir=data_dir)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
 
     if vector_index is not None and embedder is not None:
-        if "data_dir" not in arguments:
-            return locate_best_excerpt(
-                session=None,
-                workspace_id=workspace_id,
-                document_id=document_id,
-                query=query,
-                vector_index=vector_index,
-                embedder=embedder,
-                base_dir=None,
-            )
-        settings = Settings(data_dir=data_dir)
-        engine = build_engine(settings)
-        create_db_and_tables(engine)
         with Session(engine) as session:
             return locate_best_excerpt(
                 session=session,
@@ -78,9 +68,6 @@ def locate_document_excerpt(arguments: dict) -> dict:
                 base_dir=settings.data_dir,
             )
 
-    settings = Settings(data_dir=data_dir)
-    engine = build_engine(settings)
-    create_db_and_tables(engine)
     services = build_runtime_services(settings)
     with Session(engine) as session:
         return locate_best_excerpt(

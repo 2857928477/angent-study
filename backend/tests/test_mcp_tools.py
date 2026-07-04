@@ -1,4 +1,13 @@
+from pathlib import Path
+
+from sqlmodel import Session
+
+from backend.app.core.config import Settings
+from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.mcp_tools import locate_document_excerpt, scan_import_documents
+from backend.app.models.document import DocumentStatus
+from backend.app.services.bootstrap import bootstrap_initial_data
+from backend.app.services.documents import create_document_record
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.vector_index import InMemoryVectorIndex, VectorChunk
 
@@ -9,7 +18,74 @@ def test_scan_import_documents_tool_returns_summary() -> None:
     assert "scanned" in result["status"]
 
 
-def test_locate_document_excerpt_tool_returns_located_excerpt() -> None:
+def test_locate_document_excerpt_tool_returns_located_excerpt(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    embedder = HashEmbeddingProvider()
+    vector_index = InMemoryVectorIndex()
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            content=b"# Chapter 3\nChapter 3 focuses on retrieval practice for exam prep.",
+            base_dir=settings.data_dir,
+            mime_type="text/markdown",
+        )
+        document.status = DocumentStatus.completed
+        document.extra_metadata = {
+            "extracted_text": "# Chapter 3\nChapter 3 focuses on retrieval practice for exam prep."
+        }
+        session.add(document)
+        session.commit()
+        session.refresh(document)
+
+    vector_index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                workspace_id=1,
+                document_id=document.id,
+                text="Chapter 3 focuses on retrieval practice for exam prep.",
+                embedding=embedder.embed_text("Chapter 3 focuses on retrieval practice for exam prep."),
+                metadata={"document_path": document.storage_path},
+            )
+        ],
+    )
+
+    result = locate_document_excerpt(
+        {
+            "document_id": document.id,
+            "workspace_id": 1,
+            "query": "chapter 3",
+            "vector_index": vector_index,
+            "embedder": embedder,
+            "data_dir": str(settings.data_dir),
+        }
+    )
+
+    assert result["document_id"] == document.id
+    assert result["query"] == "chapter 3"
+    assert result["matched"] is True
+    assert "retrieval practice" in result["excerpt"].lower()
+    assert result["location"]["storage_path"].endswith("notes.md")
+    assert result["location"]["section_heading"] == "Chapter 3"
+
+
+def test_locate_document_excerpt_tool_without_data_dir_rejects_unvalidated_chunks(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    settings = Settings(data_dir=Path("data"))
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+
     embedder = HashEmbeddingProvider()
     vector_index = InMemoryVectorIndex()
     vector_index.upsert_chunks(
@@ -37,8 +113,6 @@ def test_locate_document_excerpt_tool_returns_located_excerpt() -> None:
     )
 
     assert result["document_id"] == 7
-    assert result["query"] == "chapter 3"
-    assert result["matched"] is True
-    assert "retrieval practice" in result["excerpt"].lower()
-    assert result["location"]["storage_path"].endswith("notes.md")
-    assert result["location"]["section_heading"] == ""
+    assert result["matched"] is False
+    assert result["excerpt"] == ""
+    assert result["location"]["storage_path"] == ""
