@@ -48,6 +48,23 @@ class StubOcrProvider:
         return self.pdf_text
 
 
+def test_paddle_ocr_provider_uses_textline_orientation_initialization(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    class FakePaddleOCR:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(ocr_module, "PaddleOCR", FakePaddleOCR)
+
+    provider = PaddleOcrProvider(language="en")
+    provider._get_engine()
+
+    assert captured["lang"] == "en"
+    assert captured["use_textline_orientation"] is True
+    assert "use_angle_cls" not in captured
+
+
 def test_paddle_ocr_provider_extract_pdf_text_renders_pages_and_concatenates_output(
     monkeypatch,
     tmp_path: Path,
@@ -397,6 +414,61 @@ def test_document_processing_pipeline_marks_failed_when_ocr_errors(tmp_path: Pat
     assert refreshed.extra_metadata["ocr_error"] == "ocr failed"
 
 
+def test_document_processing_pipeline_marks_failed_and_clears_chunks_when_storage_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = InMemoryVectorIndex()
+    pipeline = DocumentProcessingPipeline(
+        extractor=PlainTextExtractor(),
+        embedder=embedder,
+        vector_index=index,
+    )
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 4\nStorage failures should not leave stale chunks",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+
+    with Session(engine) as session:
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document.id,
+            base_dir=settings.data_dir,
+        )
+        refreshed = session.get(Document, document.id)
+
+    storage_path = settings.data_dir / refreshed.storage_path
+    storage_path.unlink()
+
+    with Session(engine) as session:
+        result = process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document.id,
+            base_dir=settings.data_dir,
+        )
+        failed_document = session.get(Document, document.id)
+
+    assert result.chunk_count == 0
+    assert failed_document.status == DocumentStatus.failed
+    assert failed_document.extra_metadata["ocr_used"] is False
+    assert "notes.txt" in failed_document.extra_metadata["ocr_error"]
+    assert "extracted_text" not in failed_document.extra_metadata
+    assert index.search(workspace_id=1, query_embedding=embedder.embed_text("stale chunks")) == []
+
+
 def test_run_document_job_processes_pending_document_with_fresh_session(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path)
     engine = build_engine(settings)
@@ -427,3 +499,33 @@ def test_run_document_job_processes_pending_document_with_fresh_session(tmp_path
 
     assert refreshed.status == DocumentStatus.completed
     assert refreshed.extra_metadata["extracted_text"].startswith("Chapter 3")
+
+
+def test_run_document_job_skips_missing_document_with_fresh_session(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 5\nQueued jobs should skip deleted documents",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        session.delete(document)
+        session.commit()
+
+    result = run_document_job(
+        engine,
+        services=services,
+        document_id=document.id,
+        base_dir=settings.data_dir,
+    )
+
+    assert result is None
