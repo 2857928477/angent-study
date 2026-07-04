@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile, status
 from sqlmodel import Session
 
@@ -199,6 +201,9 @@ def rename_workspace_document(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
         if document.status in {DocumentStatus.pending, DocumentStatus.processing}:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document is currently processing")
+        normalized_filename = Path(payload.filename).name.strip()
+        if normalized_filename == document.filename:
+            return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
         try:
             document = rename_document_record(
                 session,

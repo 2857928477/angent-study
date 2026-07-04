@@ -579,6 +579,39 @@ def test_rename_document_returns_conflict_when_storage_file_is_missing(client):
     assert response.json()["detail"] == "Document storage file is missing"
 
 
+def test_rename_document_to_same_filename_is_a_noop(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    calls: list[int] = []
+
+    upload = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval citation path", "text/plain")},
+    )
+    document = upload.json()["documents"][0]
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}/rename",
+        headers=headers,
+        json={"filename": "notes.txt"},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["filename"] == "notes.txt"
+    assert response.json()["status"] == "completed"
+    assert calls == []
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 
