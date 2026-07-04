@@ -9,6 +9,7 @@ from backend.app.services.documents import list_documents
 from backend.app.services.documents import create_document_record
 from backend.app.models.document import Document
 from backend.app.models.document import DocumentStatus
+from backend.app.models.workspace import Workspace
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.runtime import build_runtime_services
 from backend.app.workers.document_jobs import process_document_job
@@ -303,6 +304,74 @@ def test_locate_document_excerpt_rejects_deleted_documents_with_persisted_chunks
     restarted_services.close()
 
     assert result["document_id"] == document_id
+    assert result["matched"] is False
+    assert result["excerpt"] == ""
+    assert result["location"]["storage_path"] == ""
+
+
+def test_locate_document_excerpt_does_not_leak_cross_workspace_document_paths(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+    pipeline = DocumentProcessingPipeline(
+        extractor=services.extractor,
+        embedder=services.embedder,
+        vector_index=services.vector_index,
+    )
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        second_workspace = Workspace(name="Workspace 2", owner_user_id=1)
+        session.add(second_workspace)
+        session.commit()
+        session.refresh(second_workspace)
+
+        workspace_one_document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="workspace-one.md",
+            content=b"# Chapter 7\nWorkspace one retrieval notes.",
+            base_dir=settings.data_dir,
+            mime_type="text/markdown",
+        )
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=workspace_one_document.id,
+            base_dir=settings.data_dir,
+        )
+
+        workspace_two_document = create_document_record(
+            session,
+            workspace_id=second_workspace.id,
+            owner_user_id=1,
+            filename="workspace-two.md",
+            content=b"# Chapter 8\nWorkspace two private notes.",
+            base_dir=settings.data_dir,
+            mime_type="text/markdown",
+        )
+        process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=workspace_two_document.id,
+            base_dir=settings.data_dir,
+        )
+
+    result = locate_document_excerpt(
+        {
+            "document_id": workspace_two_document.id,
+            "query": "retrieval",
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+            "vector_index": services.vector_index,
+            "embedder": services.embedder,
+        }
+    )
+    services.close()
+
+    assert result["document_id"] == workspace_two_document.id
     assert result["matched"] is False
     assert result["excerpt"] == ""
     assert result["location"]["storage_path"] == ""
