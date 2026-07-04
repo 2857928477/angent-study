@@ -606,6 +606,10 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   tagDraft.value = ''
   lastUploadSummary.value = null
   uploadErrorMessage.value = ''
+  searchKeyword.value = ''
+  documentTagFilter.value = ''
+  documentExtensionFilter.value = ''
+  statusFilter.value = 'all'
   searchResults.value = []
   knowledgeTagFilter.value = ''
   knowledgeExtensionFilter.value = ''

@@ -22,6 +22,10 @@ function createWorkspace() {
   return { id: 1, name: '默认工作区', owner_user_id: 1 }
 }
 
+function createSecondWorkspace() {
+  return { id: 2, name: 'Workspace 2', owner_user_id: 1 }
+}
+
 function createDocumentSummary(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: 9,
@@ -66,8 +70,16 @@ function mountDashboard() {
     global: {
       plugins: [pinia],
       stubs: {
-        'el-select': { template: '<div><slot /></div>' },
-        'el-option': { template: '<div />' },
+        'el-select': {
+          name: 'ElSelect',
+          props: ['modelValue'],
+          emits: ['update:modelValue', 'change'],
+          template: '<div><slot /></div>',
+        },
+        'el-option': {
+          props: ['label', 'value'],
+          template: '<div />',
+        },
         'el-upload': { template: '<div><slot /></div>' },
         'el-button': { template: '<button><slot /></button>' },
         'el-drawer': { template: '<div><slot /><slot name="footer" /></div>' },
@@ -520,6 +532,65 @@ test('refreshing documents closes stale detail when the document no longer exist
   expect((wrapper.vm as any).documents).toEqual([])
   expect((wrapper.vm as any).documentDetail).toBeNull()
   expect((wrapper.vm as any).isDetailOpen).toBe(false)
+})
+
+test('clears document list filters after switching workspace', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace(), createSecondWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary(),
+          createDocumentSummary({
+            id: 10,
+            filename: 'scan.png',
+            file_extension: 'png',
+            status: 'failed',
+            tags: ['ocr'],
+          }),
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            id: 21,
+            workspace_id: 2,
+            filename: 'guide.pdf',
+            file_extension: 'pdf',
+            status: 'completed',
+            tags: ['reference'],
+            storage_path: 'workspaces/2/documents/21/original/guide.pdf',
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).searchKeyword = 'scan'
+  ;(wrapper.vm as any).documentTagFilter = 'ocr'
+  ;(wrapper.vm as any).documentExtensionFilter = 'png'
+  ;(wrapper.vm as any).statusFilter = 'failed'
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
+
+  const workspaceSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
+  workspaceSelect.vm.$emit('update:modelValue', 2)
+  workspaceSelect.vm.$emit('change', 2)
+  await flushPromises()
+
+  expect((wrapper.vm as any).searchKeyword).toBe('')
+  expect((wrapper.vm as any).documentTagFilter).toBe('')
+  expect((wrapper.vm as any).documentExtensionFilter).toBe('')
+  expect((wrapper.vm as any).statusFilter).toBe('all')
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
+  expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('guide.pdf')
 })
 
 test('filters documents by keyword and status', async () => {
