@@ -197,6 +197,69 @@ test('uploads a document and refreshes document list', async () => {
   })
 })
 
+test('refreshes open document detail after upload updates an existing document', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [createDocumentSummary()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nOld preview text',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [createDocumentSummary({ status: 'completed' })] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({ status: 'completed' }),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nUpdated preview text',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      documents: [
+        {
+          ...createDocumentSummary({ status: 'pending' }),
+          document_kind: 'text',
+          ocr_required: false,
+          preview_excerpt: '# Chapter 1\nUpdated preview text',
+          preview_sections: ['Chapter 1'],
+        },
+      ],
+      summary: { created: 0, duplicate: 0, refreshed: 1 },
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.preview_excerpt).toBe('# Chapter 1\nOld preview text')
+
+  const file = new File(['updated'], 'notes.md', { type: 'text/markdown' })
+  await (wrapper.vm as any).uploadDocuments({ file })
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.preview_excerpt).toBe('# Chapter 1\nUpdated preview text')
+  expect((wrapper.vm as any).lastUploadSummary).toEqual({
+    created: 0,
+    duplicate: 0,
+    refreshed: 1,
+  })
+})
+
 test('classifies duplicate upload results for the latest import summary', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -377,6 +440,88 @@ test('polls open document detail until processing completes', async () => {
   wrapper.unmount()
 })
 
+test('refreshing documents clears stale search results for pending documents', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'completed' })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'pending' })],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect((wrapper.vm as any).searchResults).toHaveLength(1)
+
+  await (wrapper.vm as any).refreshDocuments()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documents[0].status).toBe('pending')
+  expect((wrapper.vm as any).searchResults).toEqual([])
+})
+
+test('refreshing documents closes stale detail when the document no longer exists', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 1\nOverview',
+        preview_sections: ['Chapter 1'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [],
+      },
+    })
+    .mockRejectedValueOnce({
+      response: {
+        data: {
+          detail: 'Document not found',
+        },
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  await expect((wrapper.vm as any).refreshDocuments()).resolves.toBeUndefined()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documents).toEqual([])
+  expect((wrapper.vm as any).documentDetail).toBeNull()
+  expect((wrapper.vm as any).isDetailOpen).toBe(false)
+})
+
 test('filters documents by keyword and status', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -484,6 +629,51 @@ test('deletes current document and closes detail drawer', async () => {
   expect((wrapper.vm as any).documents).toEqual([])
   expect((wrapper.vm as any).documentDetail).toBeNull()
   expect((wrapper.vm as any).isDetailOpen).toBe(false)
+})
+
+test('deletes current document and removes stale search context', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+  mockedApi.delete.mockResolvedValueOnce({})
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await (wrapper.vm as any).openSearchResult(createSearchItem())
+  await flushPromises()
+  ;(wrapper.vm as any).limitKnowledgeSearchToCurrentDocument = true
+
+  await (wrapper.vm as any).deleteDocument()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail).toBeNull()
+  expect((wrapper.vm as any).activeSearchResult).toBeNull()
+  expect((wrapper.vm as any).searchResults).toEqual([])
+  expect((wrapper.vm as any).limitKnowledgeSearchToCurrentDocument).toBe(false)
 })
 
 test('reindexes current document and updates status to pending', async () => {
@@ -632,6 +822,62 @@ test('renames current document and updates filename to pending result', async ()
   expect((wrapper.vm as any).documents[0].status).toBe('pending')
 })
 
+test('renaming a document clears stale search source context while the document is pending', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: {
+      ...createDocumentSummary({
+        filename: 'renamed-notes.md',
+        storage_path: 'workspaces/1/documents/9/original/renamed-notes.md',
+        status: 'pending',
+      }),
+      document_kind: 'text',
+      ocr_required: false,
+      preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+      preview_sections: ['Chapter 4'],
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await (wrapper.vm as any).openSearchResult(createSearchItem())
+  await flushPromises()
+
+  ;(wrapper.vm as any).filenameDraft = 'renamed-notes.md'
+  await (wrapper.vm as any).renameDocument()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.status).toBe('pending')
+  expect((wrapper.vm as any).activeSearchResult).toBeNull()
+  expect((wrapper.vm as any).searchResults).toEqual([])
+})
+
 test('searches workspace and shows source location details', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -709,6 +955,112 @@ test('shows source context in document detail after opening a search result', as
   expect(wrapper.text()).toContain('命中来源')
   expect(wrapper.text()).toContain('Chapter 4')
   expect(wrapper.text()).toContain('workspaces/1/documents/9/original/notes.md')
+})
+
+test('clears active source context when a new search returns no results', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await wrapper.find('.search-result-card').trigger('click')
+  await flushPromises()
+
+  expect((wrapper.vm as any).activeSearchResult).not.toBeNull()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'no-hit-query'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect((wrapper.vm as any).searchResults).toEqual([])
+  expect((wrapper.vm as any).activeSearchResult).toBeNull()
+})
+
+test('refreshes active source context when a new search returns the same chunk with updated data', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createSearchItem({
+            filename: 'updated-notes.md',
+            storage_path: 'workspaces/1/documents/9/original/updated-notes.md',
+            score: 0.93,
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await wrapper.find('.search-result-card').trigger('click')
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval refined'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect((wrapper.vm as any).searchResults[0].filename).toBe('updated-notes.md')
+  expect((wrapper.vm as any).activeSearchResult.filename).toBe('updated-notes.md')
+  expect((wrapper.vm as any).activeSearchResult.storage_path).toBe(
+    'workspaces/1/documents/9/original/updated-notes.md',
+  )
+  expect((wrapper.vm as any).activeSearchResult.score).toBe(0.93)
 })
 
 test('searches workspace with tag and extension filters', async () => {

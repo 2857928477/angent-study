@@ -387,6 +387,13 @@ function statusLabel(status: string) {
   return status
 }
 
+function errorDetail(error: unknown) {
+  if (typeof error !== 'object' || error === null) return ''
+  const response = (error as { response?: { data?: { detail?: unknown } } }).response
+  const detail = response?.data?.detail
+  return typeof detail === 'string' ? detail : ''
+}
+
 function clearStatusPolling() {
   if (statusPollTimer.value !== null) {
     window.clearInterval(statusPollTimer.value)
@@ -425,6 +432,98 @@ function syncDocumentSummary(data: DocumentDetail) {
         }
       : document,
   )
+  syncSearchResultMetadata(data)
+}
+
+function syncSearchResultMetadata(
+  data: Pick<DocumentDetail, 'id' | 'filename' | 'storage_path' | 'status'>,
+) {
+  if (data.status !== 'completed') {
+    clearSearchContextForDocument(data.id)
+    return
+  }
+  searchResults.value = searchResults.value.map((result) =>
+    result.document_id === data.id
+      ? {
+          ...result,
+          filename: data.filename,
+          storage_path: data.storage_path,
+          metadata: {
+            ...result.metadata,
+            document_path: data.storage_path,
+          },
+        }
+      : result,
+  )
+  if (activeSearchResult.value?.document_id === data.id) {
+    activeSearchResult.value = {
+      ...activeSearchResult.value,
+      filename: data.filename,
+      storage_path: data.storage_path,
+      metadata: {
+        ...activeSearchResult.value.metadata,
+        document_path: data.storage_path,
+      },
+    }
+  }
+}
+
+function syncSearchContextFromDocuments(items: DocumentSummary[]) {
+  const documentsById = new Map(items.map((document) => [document.id, document] as const))
+
+  searchResults.value = searchResults.value.flatMap((result) => {
+    const document = documentsById.get(result.document_id)
+    if (!document || document.status !== 'completed') {
+      return []
+    }
+    return [
+      {
+        ...result,
+        filename: document.filename,
+        storage_path: document.storage_path,
+        metadata: {
+          ...result.metadata,
+          document_path: document.storage_path,
+        },
+      },
+    ]
+  })
+
+  if (activeSearchResult.value) {
+    const document = documentsById.get(activeSearchResult.value.document_id)
+    if (!document || document.status !== 'completed') {
+      activeSearchResult.value = null
+      return
+    }
+    activeSearchResult.value = {
+      ...activeSearchResult.value,
+      filename: document.filename,
+      storage_path: document.storage_path,
+      metadata: {
+        ...activeSearchResult.value.metadata,
+        document_path: document.storage_path,
+      },
+    }
+  }
+}
+
+function clearSearchContextForDocument(documentId: number) {
+  searchResults.value = searchResults.value.filter((result) => result.document_id !== documentId)
+  if (activeSearchResult.value?.document_id === documentId) {
+    activeSearchResult.value = null
+  }
+}
+
+function syncActiveSearchResultWithResults() {
+  if (!activeSearchResult.value) return
+  const latestResult = searchResults.value.find(
+    (result) => result.chunk_id === activeSearchResult.value?.chunk_id,
+  )
+  if (!latestResult) {
+    activeSearchResult.value = null
+    return
+  }
+  activeSearchResult.value = latestResult
 }
 
 async function loadWorkspaces() {
@@ -448,6 +547,7 @@ async function loadDocuments({ syncPolling = true }: { syncPolling?: boolean } =
       headers: authHeader(),
     })
     documents.value = data.items
+    syncSearchContextFromDocuments(documents.value)
   } finally {
     isLoadingDocuments.value = false
     if (syncPolling) syncStatusPolling()
@@ -467,11 +567,23 @@ async function loadDocumentDetail(
       { headers: authHeader() },
     )
     documentDetail.value = data
+    syncSearchResultMetadata(data)
     filenameDraft.value = data.filename
     tagDraft.value = data.tags.join(', ')
     if (open) {
       isDetailOpen.value = true
     }
+  } catch (error) {
+    if (errorDetail(error) === 'Document not found') {
+      documents.value = documents.value.filter((document) => document.id !== documentId)
+      clearSearchContextForDocument(documentId)
+      documentDetail.value = null
+      filenameDraft.value = ''
+      tagDraft.value = ''
+      isDetailOpen.value = false
+      return
+    }
+    throw error
   } finally {
     isLoadingDetail.value = false
     if (syncPolling) syncStatusPolling()
@@ -535,6 +647,7 @@ function toggleKnowledgeSearchScope() {
 async function runKnowledgeSearch() {
   if (!selectedWorkspaceId.value || !knowledgeQuery.value.trim()) {
     searchResults.value = []
+    activeSearchResult.value = null
     return
   }
 
@@ -555,6 +668,7 @@ async function runKnowledgeSearch() {
       },
     })
     searchResults.value = data.items
+    syncActiveSearchResultWithResults()
   } finally {
     isSearchingKnowledge.value = false
   }
@@ -613,6 +727,10 @@ async function deleteDocument() {
       headers: authHeader(),
     })
     documents.value = documents.value.filter((document) => document.id !== documentId)
+    searchResults.value = searchResults.value.filter((result) => result.document_id !== documentId)
+    if (activeSearchResult.value?.document_id === documentId) {
+      activeSearchResult.value = null
+    }
     documentDetail.value = null
     filenameDraft.value = ''
     tagDraft.value = ''
@@ -678,7 +796,7 @@ async function uploadDocuments(options: UploadRequestOptions | { file: File }) {
     )
     uploadErrorMessage.value = ''
     lastUploadSummary.value = data.summary
-    await loadDocuments()
+    await refreshDocuments()
   } catch (error) {
     lastUploadSummary.value = null
     uploadErrorMessage.value = extractErrorMessage(error, '导入失败，请稍后重试。')
