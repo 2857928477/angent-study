@@ -111,6 +111,51 @@ def test_scan_import_documents_reports_duplicates_without_creating_new_documents
     assert len(documents) == 1
 
 
+def test_scan_import_documents_does_not_rerun_pending_refresh_jobs(tmp_path: Path, monkeypatch) -> None:
+    source_root = tmp_path / "incoming"
+    source_root.mkdir(parents=True)
+    (source_root / "notes.txt").write_text("updated retrieval notes", encoding="utf-8")
+
+    data_dir = tmp_path / "app-data"
+    settings = Settings(data_dir=data_dir)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    calls: list[int] = []
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"original retrieval notes",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.pending
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.mcp_tools.run_document_job", fake_run_document_job)
+
+    result = scan_import_documents(
+        {
+            "root": str(source_root),
+            "workspace_id": 1,
+            "data_dir": str(settings.data_dir),
+        }
+    )
+
+    assert result["updated_count"] == 1
+    assert result["documents"][0]["id"] == document_id
+    assert calls == []
+
+
 def test_locate_document_excerpt_returns_real_chunk_context(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path)
     engine = build_engine(settings)

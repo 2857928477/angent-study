@@ -8,7 +8,7 @@ from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.models.document import Document
 from backend.app.models.workspace import Workspace
 from backend.app.services.documents import calculate_file_hash
-from backend.app.services.documents import create_document_record
+from backend.app.services.documents import create_document_record_with_outcome
 from backend.app.services.extractors import IMAGE_EXTENSIONS
 from backend.app.services.ingestion import classify_document_kind
 from backend.app.services.runtime import build_runtime_services
@@ -141,7 +141,7 @@ def _scan_and_import_documents(*, root: Path, workspace_id: int, settings: Setti
                 )
             ).first()
 
-            document = create_document_record(
+            result = create_document_record_with_outcome(
                 session,
                 workspace_id=workspace.id,
                 owner_user_id=workspace.owner_user_id,
@@ -150,18 +150,20 @@ def _scan_and_import_documents(*, root: Path, workspace_id: int, settings: Setti
                 base_dir=settings.data_dir,
                 mime_type=mime_type or "",
             )
+            document = result.document
             imported_ids.append(document.id)
             if existing_by_name is None:
                 imported_count += 1
             else:
                 updated_count += 1
 
-            run_document_job(
-                engine,
-                services=services,
-                document_id=document.id,
-                base_dir=settings.data_dir,
-            )
+            if result.should_enqueue:
+                run_document_job(
+                    engine,
+                    services=services,
+                    document_id=document.id,
+                    base_dir=settings.data_dir,
+                )
 
     with Session(engine) as session:
         imported_documents = [session.get(Document, document_id) for document_id in imported_ids]
