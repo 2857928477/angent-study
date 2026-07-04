@@ -19,6 +19,7 @@ DocumentImportOutcome = str
 class DocumentImportResult:
     document: Document
     outcome: DocumentImportOutcome
+    should_enqueue: bool
 
 
 def calculate_file_hash(content: bytes) -> str:
@@ -126,10 +127,11 @@ def create_document_record_with_outcome(
     file_hash = calculate_file_hash(content)
     existing = _get_document_by_hash(session, workspace_id=workspace_id, file_hash=file_hash)
     if existing is not None:
-        return DocumentImportResult(document=existing, outcome="duplicate")
+        return DocumentImportResult(document=existing, outcome="duplicate", should_enqueue=False)
 
     existing_by_name = _get_document_by_filename(session, workspace_id=workspace_id, filename=filename)
     if existing_by_name is not None:
+        should_enqueue = existing_by_name.status not in {DocumentStatus.pending, DocumentStatus.processing}
         return DocumentImportResult(
             document=_reset_existing_document(
                 session,
@@ -141,6 +143,7 @@ def create_document_record_with_outcome(
                 file_hash=file_hash,
             ),
             outcome="refreshed",
+            should_enqueue=should_enqueue,
         )
 
     document = Document(
@@ -169,7 +172,7 @@ def create_document_record_with_outcome(
     session.add(document)
     session.commit()
     session.refresh(document)
-    return DocumentImportResult(document=document, outcome="created")
+    return DocumentImportResult(document=document, outcome="created", should_enqueue=True)
 
 
 def list_documents(session: Session, *, workspace_id: int) -> list[Document]:

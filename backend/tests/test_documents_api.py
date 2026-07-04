@@ -4,6 +4,28 @@ from backend.app.models.document import DocumentStatus
 from backend.app.services.documents import create_document_record
 
 
+def test_upload_document_requires_authentication(client):
+    response = client.post(
+        "/api/workspaces/1/documents/upload",
+        files={"files": ("notes.txt", b"private notes", "text/plain")},
+    )
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    documents = client.get(
+        f"/api/workspaces/{login['current_workspace']['id']}/documents",
+        headers=headers,
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Missing bearer token"
+    assert documents.status_code == 200
+    assert documents.json()["items"] == []
+
+
 def test_upload_document_creates_metadata_and_enqueues_processing(client):
     login = client.post(
         "/api/auth/login",
@@ -96,6 +118,47 @@ def test_upload_duplicate_file_returns_same_document_id(client):
     assert second.json()["summary"] == {"created": 0, "duplicate": 1, "refreshed": 0}
 
 
+def test_upload_duplicate_pending_file_does_not_requeue_processing(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    calls: list[int] = []
+
+    with Session(client.app.state.engine) as session:
+        document = create_document_record(
+            session,
+            workspace_id=workspace_id,
+            owner_user_id=login["user"]["id"],
+            filename="notes.txt",
+            content=b"same content",
+            base_dir=client.app.state.settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.pending
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("copy.txt", b"same content", "text/plain")},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["summary"] == {"created": 0, "duplicate": 1, "refreshed": 0}
+    assert response.json()["documents"][0]["id"] == document_id
+    assert calls == []
+
+
 def test_upload_same_filename_with_new_content_updates_existing_document(client):
     login = client.post(
         "/api/auth/login",
@@ -134,6 +197,88 @@ def test_upload_same_filename_with_new_content_updates_existing_document(client)
     assert detail.json()["status"] == "completed"
     assert "second version about retrieval" in detail.json()["preview_excerpt"]
     assert len(listing.json()["items"]) == 1
+
+
+def test_upload_refreshed_pending_file_does_not_requeue_processing(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    calls: list[int] = []
+
+    with Session(client.app.state.engine) as session:
+        document = create_document_record(
+            session,
+            workspace_id=workspace_id,
+            owner_user_id=login["user"]["id"],
+            filename="notes.txt",
+            content=b"first version",
+            base_dir=client.app.state.settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.pending
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"second version", "text/plain")},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["summary"] == {"created": 0, "duplicate": 0, "refreshed": 1}
+    assert response.json()["documents"][0]["id"] == document_id
+    assert calls == []
+
+
+def test_upload_refreshed_processing_file_does_not_requeue_processing(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    calls: list[int] = []
+
+    with Session(client.app.state.engine) as session:
+        document = create_document_record(
+            session,
+            workspace_id=workspace_id,
+            owner_user_id=login["user"]["id"],
+            filename="notes.txt",
+            content=b"first version",
+            base_dir=client.app.state.settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.processing
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"second version", "text/plain")},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["summary"] == {"created": 0, "duplicate": 0, "refreshed": 1}
+    assert response.json()["documents"][0]["id"] == document_id
+    assert calls == []
 
 
 def test_delete_document_removes_detail_storage_and_search_hits(client):

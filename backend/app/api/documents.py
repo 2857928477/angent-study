@@ -251,7 +251,7 @@ async def upload_documents(
                 mime_type=upload.content_type or "",
             )
             document = result.document
-            if document.status == DocumentStatus.pending:
+            if result.should_enqueue:
                 background_tasks.add_task(
                     run_document_job,
                     request.app.state.engine,
