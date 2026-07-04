@@ -233,6 +233,8 @@ def rename_document_record(session: Session, *, document: Document, filename: st
     )
     next_storage_path = ensure_document_storage_root(base_dir, next_storage_rel_path)
     if current_storage_path != next_storage_path:
+        if not current_storage_path.exists():
+            raise FileNotFoundError("Document storage file is missing")
         current_storage_path.replace(next_storage_path)
 
     document.filename = sanitized

@@ -550,6 +550,35 @@ def test_rename_document_moves_storage_and_refreshes_search_metadata(client):
     assert new_storage_path.exists()
 
 
+def test_rename_document_returns_conflict_when_storage_file_is_missing(client):
+    from pathlib import Path
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    upload = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval citation path", "text/plain")},
+    )
+    document = upload.json()["documents"][0]
+    storage_path = Path(client.app.state.settings.data_dir) / document["storage_path"]
+    storage_path.unlink()
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}/rename",
+        headers=headers,
+        json={"filename": "renamed-notes.txt"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Document storage file is missing"
+
+
 def test_upload_image_document_records_failed_ocr_error_after_worker_processing(client, monkeypatch):
     from backend.app.services.runtime import RuntimeServices
 
