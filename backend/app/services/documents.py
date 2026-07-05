@@ -193,6 +193,7 @@ def claim_pending_document(session: Session, *, document_id: int) -> Document | 
             status=DocumentStatus.processing,
             updated_at=claimed_at,
         )
+        .execution_options(synchronize_session=False)
     )
     session.commit()
     if result.rowcount != 1:

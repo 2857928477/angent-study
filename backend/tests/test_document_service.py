@@ -183,3 +183,54 @@ def test_claim_pending_document_returns_none_for_missing_or_non_pending_document
 
         assert missing is None
         assert completed is None
+
+
+def test_claim_pending_document_does_not_rewrite_loser_session_identity_map(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as setup_session:
+        bootstrap_initial_data(setup_session, settings)
+        document = create_document_record(
+            setup_session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"claim me carefully",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        original_updated_at = datetime(2000, 1, 1, 0, 0, 0)
+        document.updated_at = original_updated_at
+        setup_session.add(document)
+        setup_session.commit()
+        document_id = document.id
+
+    with Session(engine, expire_on_commit=False) as winner_session, Session(
+        engine, expire_on_commit=False
+    ) as loser_session:
+        winner_document = winner_session.get(Document, document_id)
+        loser_document = loser_session.get(Document, document_id)
+
+        assert winner_document is not None
+        assert loser_document is not None
+        assert loser_document.status == DocumentStatus.pending
+        assert loser_document.updated_at == original_updated_at
+
+        winner_session.commit()
+        loser_session.commit()
+
+        claimed = claim_pending_document(winner_session, document_id=document_id)
+        failed_claim = claim_pending_document(loser_session, document_id=document_id)
+
+    with Session(engine) as verify_session:
+        refreshed = verify_session.get(Document, document_id)
+
+        assert claimed is not None
+        assert failed_claim is None
+        assert loser_document.status == DocumentStatus.pending
+        assert loser_document.updated_at == original_updated_at
+        assert refreshed is not None
+        assert refreshed.status == DocumentStatus.processing
+        assert refreshed.updated_at == claimed.updated_at
