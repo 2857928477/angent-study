@@ -26,6 +26,10 @@ def search_workspace(
     file_extension: str | None = Query(default=None),
 ):
     user = require_current_user(request)
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="Search query is required")
+
     with Session(request.app.state.engine) as session:
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
@@ -34,7 +38,7 @@ def search_workspace(
         search_limit = 100
         semantic_results = []
         if mode in {"semantic", "hybrid"}:
-            query_embedding = services.embedder.embed_text(q)
+            query_embedding = services.embedder.embed_text(query)
             semantic_results = services.vector_index.search(
                 workspace_id=workspace.id,
                 query_embedding=query_embedding,
@@ -45,7 +49,7 @@ def search_workspace(
         if mode in {"keyword", "hybrid"}:
             keyword_results = rank_keyword_candidates(
                 workspace_id=workspace.id,
-                query=q,
+                query=query,
                 candidates=services.vector_index.list_chunks(workspace_id=workspace.id),
             )
 

@@ -136,3 +136,21 @@ def test_search_excludes_non_completed_documents_with_stale_chunks(client):
 
     assert response.status_code == 200
     assert response.json()["items"] == []
+
+
+def test_search_rejects_blank_query_after_trimming(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    response = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "   "},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Search query is required"
