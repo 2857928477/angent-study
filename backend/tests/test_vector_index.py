@@ -253,6 +253,14 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
                 text="workspace one learning note",
                 embedding=embedder.embed_text("workspace one learning note"),
                 metadata={"document_path": "workspace-1/notes.md"},
+            ),
+            VectorChunk(
+                chunk_id="chunk-2",
+                document_id=3,
+                workspace_id=1,
+                text="workspace one retrieval practice summary",
+                embedding=embedder.embed_text("workspace one retrieval practice summary"),
+                metadata={"document_path": "workspace-1/summary.md"},
             )
         ],
     )
@@ -266,6 +274,14 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
                 text="workspace two cooking note",
                 embedding=embedder.embed_text("workspace two cooking note"),
                 metadata={"document_path": "workspace-2/notes.md"},
+            ),
+            VectorChunk(
+                chunk_id="chunk-2",
+                document_id=4,
+                workspace_id=2,
+                text="workspace two baking checklist",
+                embedding=embedder.embed_text("workspace two baking checklist"),
+                metadata={"document_path": "workspace-2/checklist.md"},
             )
         ],
     )
@@ -273,19 +289,20 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
     workspace_one_results = index.search(
         workspace_id=1,
         query_embedding=embedder.embed_text("learning"),
-        top_k=3,
+        top_k=10,
     )
     workspace_two_results = index.search(
         workspace_id=2,
         query_embedding=embedder.embed_text("learning"),
-        top_k=3,
+        top_k=10,
     )
     workspace_three_chunks = index.list_chunks(workspace_id=3)
 
     index.close()
     shutil.rmtree(persist_dir)
 
-    assert [item.document_id for item in workspace_one_results] == [1]
-    assert [item.document_id for item in workspace_two_results] == [2]
-    assert all(item.workspace_id == 2 for item in workspace_two_results)
+    assert {item.document_id for item in workspace_one_results} == {1, 3}
+    assert {item.workspace_id for item in workspace_one_results} == {1}
+    assert {item.document_id for item in workspace_two_results} == {2, 4}
+    assert {item.workspace_id for item in workspace_two_results} == {2}
     assert workspace_three_chunks == []
