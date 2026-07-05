@@ -227,7 +227,8 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
     )
 
     chunks = index.list_chunks(workspace_id=1)
-    results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=3)
+    retrieval_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=3)
+    old_term_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("old"), top_k=3)
 
     index.close()
     shutil.rmtree(persist_dir)
@@ -235,7 +236,11 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
     assert len(chunks) == 1
     assert chunks[0].text == "updated retrieval practice note"
     assert chunks[0].metadata["document_path"] == "workspace-1/new.md"
-    assert results[0].text == "updated retrieval practice note"
+    assert retrieval_results[0].text == "updated retrieval practice note"
+    assert len(old_term_results) == 1
+    assert old_term_results[0].chunk_id == "chunk-1"
+    assert old_term_results[0].text == "updated retrieval practice note"
+    assert old_term_results[0].metadata["document_path"] == "workspace-1/new.md"
 
 
 def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
@@ -303,6 +308,8 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
 
     assert {item.document_id for item in workspace_one_results} == {1, 3}
     assert {item.workspace_id for item in workspace_one_results} == {1}
+    assert workspace_one_results[0].document_id == 1
     assert {item.document_id for item in workspace_two_results} == {2, 4}
     assert {item.workspace_id for item in workspace_two_results} == {2}
+    assert workspace_two_results[0].document_id == 2
     assert workspace_three_chunks == []
