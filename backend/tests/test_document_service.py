@@ -6,7 +6,7 @@ from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.bootstrap import bootstrap_initial_data
-from backend.app.services.documents import create_document_record
+from backend.app.services.documents import claim_pending_document, create_document_record
 
 
 def test_create_document_record_writes_file_under_document_id(tmp_path: Path) -> None:
@@ -106,3 +106,58 @@ def test_create_document_record_updates_existing_filename_with_new_content(tmp_p
         assert updated.extra_metadata == {}
         assert stored.read_bytes() == b"second version"
         assert len(documents) == 1
+
+
+def test_claim_pending_document_transitions_document_once(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"claim me once",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+
+        claimed = claim_pending_document(session, document_id=document.id)
+        claimed_again = claim_pending_document(session, document_id=document.id)
+        refreshed = session.get(Document, document.id)
+
+        assert claimed is not None
+        assert claimed.status == DocumentStatus.processing
+        assert claimed_again is None
+        assert refreshed is not None
+        assert refreshed.status == DocumentStatus.processing
+
+
+def test_claim_pending_document_returns_none_for_missing_or_non_pending_document(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"already completed",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.completed
+        session.add(document)
+        session.commit()
+
+        missing = claim_pending_document(session, document_id=999)
+        completed = claim_pending_document(session, document_id=document.id)
+
+        assert missing is None
+        assert completed is None

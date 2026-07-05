@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from backend.app.models.document import Document, DocumentStatus
@@ -178,6 +179,30 @@ def create_document_record_with_outcome(
 def list_documents(session: Session, *, workspace_id: int) -> list[Document]:
     statement = select(Document).where(Document.workspace_id == workspace_id).order_by(Document.id.desc())
     return list(session.exec(statement).all())
+
+
+def claim_pending_document(session: Session, *, document_id: int) -> Document | None:
+    claimed_at = datetime.now(timezone.utc)
+    result = session.execute(
+        update(Document)
+        .where(
+            Document.id == document_id,
+            Document.status == DocumentStatus.pending,
+        )
+        .values(
+            status=DocumentStatus.processing,
+            updated_at=claimed_at,
+        )
+    )
+    session.commit()
+    if result.rowcount != 1:
+        return None
+
+    claimed = session.get(Document, document_id)
+    if claimed is None:
+        return None
+    session.refresh(claimed)
+    return claimed
 
 
 def mark_document_for_reindex(session: Session, *, document: Document) -> Document:
