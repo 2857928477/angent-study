@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 from sqlmodel import Session, select
@@ -108,15 +109,15 @@ def test_create_document_record_updates_existing_filename_with_new_content(tmp_p
         assert len(documents) == 1
 
 
-def test_claim_pending_document_transitions_document_once(tmp_path: Path) -> None:
+def test_claim_pending_document_transitions_document_once_across_sessions(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path)
     engine = build_engine(settings)
     create_db_and_tables(engine)
 
-    with Session(engine) as session:
-        bootstrap_initial_data(session, settings)
+    with Session(engine) as setup_session:
+        bootstrap_initial_data(setup_session, settings)
         document = create_document_record(
-            session,
+            setup_session,
             workspace_id=1,
             owner_user_id=1,
             filename="notes.txt",
@@ -124,16 +125,37 @@ def test_claim_pending_document_transitions_document_once(tmp_path: Path) -> Non
             base_dir=settings.data_dir,
             mime_type="text/plain",
         )
+        original_updated_at = datetime(2000, 1, 1, 0, 0, 0)
+        document.updated_at = original_updated_at
+        setup_session.add(document)
+        setup_session.commit()
+        document_id = document.id
 
-        claimed = claim_pending_document(session, document_id=document.id)
-        claimed_again = claim_pending_document(session, document_id=document.id)
-        refreshed = session.get(Document, document.id)
+    with Session(engine, expire_on_commit=False) as first_session, Session(engine, expire_on_commit=False) as second_session:
+        first_seen = first_session.get(Document, document_id)
+        second_seen = second_session.get(Document, document_id)
+
+        assert first_seen is not None
+        assert second_seen is not None
+        assert first_seen.status == DocumentStatus.pending
+        assert second_seen.status == DocumentStatus.pending
+
+        first_session.commit()
+        second_session.commit()
+
+        claimed = claim_pending_document(first_session, document_id=document_id)
+        claimed_again = claim_pending_document(second_session, document_id=document_id)
+
+    with Session(engine) as verify_session:
+        refreshed = verify_session.get(Document, document_id)
 
         assert claimed is not None
         assert claimed.status == DocumentStatus.processing
+        assert claimed.updated_at > original_updated_at
         assert claimed_again is None
         assert refreshed is not None
         assert refreshed.status == DocumentStatus.processing
+        assert refreshed.updated_at == claimed.updated_at
 
 
 def test_claim_pending_document_returns_none_for_missing_or_non_pending_document(tmp_path: Path) -> None:
