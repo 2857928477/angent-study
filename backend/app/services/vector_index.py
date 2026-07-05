@@ -71,13 +71,23 @@ class ChromaVectorIndex:
     def __init__(self, persist_dir: str) -> None:
         self._client = chromadb.PersistentClient(path=persist_dir)
 
-    def _collection(self, workspace_id: int):
-        return self._client.get_or_create_collection(name=f"workspace_{workspace_id}")
+    def _collection_name(self, workspace_id: int) -> str:
+        return f"workspace_{workspace_id}"
+
+    def _ensure_collection(self, workspace_id: int):
+        return self._client.get_or_create_collection(name=self._collection_name(workspace_id))
+
+    def _get_collection(self, workspace_id: int):
+        collection_name = self._collection_name(workspace_id)
+        for collection in self._client.list_collections():
+            if collection.name == collection_name:
+                return self._client.get_collection(name=collection_name)
+        return None
 
     def upsert_chunks(self, *, workspace_id: int, chunks: list[VectorChunk]) -> None:
         if not chunks:
             return
-        collection = self._collection(workspace_id)
+        collection = self._ensure_collection(workspace_id)
         collection.upsert(
             ids=[chunk.chunk_id for chunk in chunks],
             documents=[chunk.text for chunk in chunks],
@@ -97,11 +107,15 @@ class ChromaVectorIndex:
         )
 
     def delete_document(self, *, workspace_id: int, document_id: int) -> None:
-        collection = self._collection(workspace_id)
+        collection = self._get_collection(workspace_id)
+        if collection is None:
+            return
         collection.delete(where={"document_id": document_id})
 
     def search(self, *, workspace_id: int, query_embedding: list[float], top_k: int = 3) -> list[SearchResult]:
-        collection = self._collection(workspace_id)
+        collection = self._get_collection(workspace_id)
+        if collection is None:
+            return []
         result = collection.query(query_embeddings=[query_embedding], n_results=top_k)
         ids = result.get("ids", [[]])[0]
         documents = result.get("documents", [[]])[0]
@@ -123,7 +137,9 @@ class ChromaVectorIndex:
         return items
 
     def list_chunks(self, *, workspace_id: int) -> list[VectorChunk]:
-        collection = self._collection(workspace_id)
+        collection = self._get_collection(workspace_id)
+        if collection is None:
+            return []
         result = collection.get(include=["documents", "metadatas", "embeddings"])
         ids = result.get("ids", [])
         documents = result.get("documents", [])

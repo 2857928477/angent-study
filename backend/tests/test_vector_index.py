@@ -4,6 +4,10 @@ from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.vector_index import ChromaVectorIndex, InMemoryVectorIndex, VectorChunk
 
 
+def _collection_names(index: ChromaVectorIndex) -> list[str]:
+    return sorted(collection.name for collection in index._client.list_collections())
+
+
 def test_in_memory_vector_index_ranks_matching_chunk_first() -> None:
     embedder = HashEmbeddingProvider(dimension=8)
     index = InMemoryVectorIndex()
@@ -110,3 +114,54 @@ def test_chroma_vector_index_deletes_chunks_for_document(tmp_path) -> None:
 
     assert results == []
     assert not persist_dir.exists()
+
+
+def test_chroma_vector_index_search_on_unknown_workspace_returns_empty(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    assert _collection_names(index) == []
+
+    results = index.search(workspace_id=99, query_embedding=embedder.embed_text("learning"), top_k=3)
+    collection_names = _collection_names(index)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert results == []
+    assert collection_names == []
+
+
+def test_chroma_vector_index_list_chunks_on_unknown_workspace_returns_empty(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    index = ChromaVectorIndex(str(persist_dir))
+
+    assert _collection_names(index) == []
+
+    chunks = index.list_chunks(workspace_id=99)
+    collection_names = _collection_names(index)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert chunks == []
+    assert collection_names == []
+
+
+def test_chroma_vector_index_delete_document_on_unknown_workspace_is_noop(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    assert _collection_names(index) == []
+
+    index.delete_document(workspace_id=99, document_id=123)
+    results = index.search(workspace_id=99, query_embedding=embedder.embed_text("learning"), top_k=3)
+    collection_names = _collection_names(index)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert results == []
+    assert collection_names == []
