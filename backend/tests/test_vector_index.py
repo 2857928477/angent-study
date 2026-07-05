@@ -192,3 +192,100 @@ def test_chroma_vector_index_unknown_workspace_reads_use_direct_collection_looku
 
     assert search_results == []
     assert chunks == []
+
+
+def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="old learning note",
+                embedding=embedder.embed_text("old learning note"),
+                metadata={"document_path": "workspace-1/old.md"},
+            )
+        ],
+    )
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="updated retrieval practice note",
+                embedding=embedder.embed_text("updated retrieval practice note"),
+                metadata={"document_path": "workspace-1/new.md"},
+            )
+        ],
+    )
+
+    chunks = index.list_chunks(workspace_id=1)
+    results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=3)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert len(chunks) == 1
+    assert chunks[0].text == "updated retrieval practice note"
+    assert chunks[0].metadata["document_path"] == "workspace-1/new.md"
+    assert results[0].text == "updated retrieval practice note"
+
+
+def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    index.upsert_chunks(
+        workspace_id=1,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=1,
+                workspace_id=1,
+                text="workspace one learning note",
+                embedding=embedder.embed_text("workspace one learning note"),
+                metadata={"document_path": "workspace-1/notes.md"},
+            )
+        ],
+    )
+    index.upsert_chunks(
+        workspace_id=2,
+        chunks=[
+            VectorChunk(
+                chunk_id="chunk-1",
+                document_id=2,
+                workspace_id=2,
+                text="workspace two cooking note",
+                embedding=embedder.embed_text("workspace two cooking note"),
+                metadata={"document_path": "workspace-2/notes.md"},
+            )
+        ],
+    )
+
+    workspace_one_results = index.search(
+        workspace_id=1,
+        query_embedding=embedder.embed_text("learning"),
+        top_k=3,
+    )
+    workspace_two_results = index.search(
+        workspace_id=2,
+        query_embedding=embedder.embed_text("learning"),
+        top_k=3,
+    )
+    workspace_three_chunks = index.list_chunks(workspace_id=3)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert [item.document_id for item in workspace_one_results] == [1]
+    assert [item.document_id for item in workspace_two_results] == [2]
+    assert all(item.workspace_id == 2 for item in workspace_two_results)
+    assert workspace_three_chunks == []
