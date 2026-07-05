@@ -1,6 +1,7 @@
 import shutil
 
 import chromadb
+import pytest
 
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.vector_index import ChromaVectorIndex, InMemoryVectorIndex, VectorChunk
@@ -243,7 +244,6 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
 
     chunks = index.list_chunks(workspace_id=1)
     retrieval_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=3)
-    old_term_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("old"), top_k=3)
 
     index.close()
     shutil.rmtree(persist_dir)
@@ -254,13 +254,10 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
     updated_chunk = next(chunk for chunk in chunks if chunk.chunk_id == "chunk-1")
     assert updated_chunk.text == "updated retrieval practice note"
     assert updated_chunk.metadata["document_path"] == "workspace-1/new.md"
+    assert updated_chunk.embedding == pytest.approx(embedder.embed_text("updated retrieval practice note"))
+    assert updated_chunk.embedding != embedder.embed_text("old learning note")
     assert retrieval_results[0].text == "updated retrieval practice note"
     assert retrieval_results[0].chunk_id == "chunk-1"
-    assert len(old_term_results) == 2
-    assert old_term_results[0].chunk_id == "chunk-2"
-    assert old_term_results[1].chunk_id == "chunk-1"
-    assert old_term_results[1].text == "updated retrieval practice note"
-    assert old_term_results[1].metadata["document_path"] == "workspace-1/new.md"
 
 
 def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
