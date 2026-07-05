@@ -593,6 +593,127 @@ test('clears document list filters after switching workspace', async () => {
   expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('guide.pdf')
 })
 
+test('switching workspace closes document detail and clears knowledge search query with results', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace(), createSecondWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            id: 21,
+            workspace_id: 2,
+            filename: 'guide.pdf',
+            file_extension: 'pdf',
+            status: 'completed',
+            tags: ['reference'],
+            storage_path: 'workspaces/2/documents/21/original/guide.pdf',
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+
+  expect((wrapper.vm as any).isDetailOpen).toBe(true)
+  expect((wrapper.vm as any).documentDetail?.id).toBe(9)
+  expect((wrapper.vm as any).knowledgeQuery).toBe('retrieval')
+  expect((wrapper.vm as any).searchResults).toHaveLength(1)
+
+  const workspaceSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
+  workspaceSelect.vm.$emit('update:modelValue', 2)
+  workspaceSelect.vm.$emit('change', 2)
+  await flushPromises()
+
+  expect((wrapper.vm as any).isDetailOpen).toBe(false)
+  expect((wrapper.vm as any).documentDetail).toBeNull()
+  expect((wrapper.vm as any).knowledgeQuery).toBe('')
+  expect((wrapper.vm as any).searchResults).toEqual([])
+  expect((wrapper.vm as any).activeSearchResult).toBeNull()
+})
+
+test('clearing all document filters restores the full document list', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary(),
+          createDocumentSummary({
+            id: 10,
+            filename: 'scan.png',
+            file_extension: 'png',
+            status: 'failed',
+            tags: ['ocr'],
+          }),
+          createDocumentSummary({
+            id: 11,
+            filename: 'guide.pdf',
+            file_extension: 'pdf',
+            status: 'processing',
+            tags: ['reference'],
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(3)
+
+  ;(wrapper.vm as any).searchKeyword = 'scan'
+  ;(wrapper.vm as any).documentTagFilter = 'ocr'
+  ;(wrapper.vm as any).documentExtensionFilter = 'png'
+  ;(wrapper.vm as any).statusFilter = 'failed'
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(1)
+  expect((wrapper.vm as any).filteredDocuments[0].filename).toBe('scan.png')
+
+  ;(wrapper.vm as any).searchKeyword = ''
+  ;(wrapper.vm as any).documentTagFilter = ''
+  ;(wrapper.vm as any).documentExtensionFilter = ''
+  ;(wrapper.vm as any).statusFilter = 'all'
+  await flushPromises()
+
+  expect((wrapper.vm as any).filteredDocuments).toHaveLength(3)
+  expect((wrapper.vm as any).filteredDocuments.map((document: any) => document.filename)).toEqual([
+    'notes.md',
+    'scan.png',
+    'guide.pdf',
+  ])
+})
+
 test('filters documents by keyword and status', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
