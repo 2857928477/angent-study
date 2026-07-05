@@ -472,6 +472,11 @@ def test_document_processing_pipeline_marks_failed_and_clears_chunks_when_storag
     storage_path.unlink()
 
     with Session(engine) as session:
+        retried = session.get(Document, document.id)
+        assert retried is not None
+        retried.status = DocumentStatus.pending
+        session.add(retried)
+        session.commit()
         result = process_document_job(
             session,
             pipeline=pipeline,
@@ -518,6 +523,97 @@ def test_run_document_job_processes_pending_document_with_fresh_session(tmp_path
 
     assert refreshed.status == DocumentStatus.completed
     assert refreshed.extra_metadata["extracted_text"].startswith("Chapter 3")
+
+
+@pytest.mark.parametrize(
+    "status",
+    [DocumentStatus.processing, DocumentStatus.completed, DocumentStatus.failed],
+)
+def test_process_document_job_skips_non_pending_documents(tmp_path: Path, status: DocumentStatus) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    document_id: int | None = None
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 6\nStale jobs should be ignored",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = status
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    class PipelineSpy:
+        def __init__(self) -> None:
+            self.called = False
+
+        def process_document(self, session: Session, *, document_id: int, base_dir: Path):
+            self.called = True
+            raise AssertionError("stale document job should not run the pipeline")
+
+    pipeline = PipelineSpy()
+
+    with Session(engine) as session:
+        result = process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document_id,
+            base_dir=settings.data_dir,
+        )
+        refreshed = session.get(Document, document_id)
+
+    assert result is None
+    assert pipeline.called is False
+    assert refreshed is not None
+    assert refreshed.status == status
+    assert "extracted_text" not in refreshed.extra_metadata
+
+
+def test_run_document_job_skips_completed_document_with_fresh_session(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+    document_id: int | None = None
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 7\nCompleted jobs should not rerun",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.status = DocumentStatus.completed
+        session.add(document)
+        session.commit()
+        document_id = document.id
+
+    result = run_document_job(
+        engine,
+        services=services,
+        document_id=document_id,
+        base_dir=settings.data_dir,
+    )
+
+    with Session(engine) as session:
+        refreshed = session.get(Document, document_id)
+
+    assert result is None
+    assert refreshed is not None
+    assert refreshed.status == DocumentStatus.completed
+    assert "extracted_text" not in refreshed.extra_metadata
 
 
 def test_run_document_job_skips_missing_document_with_fresh_session(tmp_path: Path) -> None:
