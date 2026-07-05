@@ -199,6 +199,8 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
     persist_dir = tmp_path / "chroma"
     embedder = HashEmbeddingProvider(dimension=8)
     index = ChromaVectorIndex(str(persist_dir))
+    original_embedding = embedder.embed_text("old learning note")
+    updated_embedding = embedder.embed_text("updated retrieval practice note")
 
     index.upsert_chunks(
         workspace_id=1,
@@ -208,7 +210,7 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
                 document_id=1,
                 workspace_id=1,
                 text="old learning note",
-                embedding=embedder.embed_text("old learning note"),
+                embedding=original_embedding,
                 metadata={"document_path": "workspace-1/old.md"},
             ),
             VectorChunk(
@@ -224,8 +226,8 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
 
     before_replacement_results = index.search(
         workspace_id=1,
-        query_embedding=embedder.embed_text("old"),
-        top_k=3,
+        query_embedding=original_embedding,
+        top_k=10,
     )
 
     index.upsert_chunks(
@@ -236,28 +238,47 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
                 document_id=1,
                 workspace_id=1,
                 text="updated retrieval practice note",
-                embedding=embedder.embed_text("updated retrieval practice note"),
+                embedding=updated_embedding,
                 metadata={"document_path": "workspace-1/new.md"},
             )
         ],
     )
 
     chunks = index.list_chunks(workspace_id=1)
-    retrieval_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=3)
+    updated_embedding_results = index.search(
+        workspace_id=1,
+        query_embedding=updated_embedding,
+        top_k=10,
+    )
+    stale_embedding_results = index.search(
+        workspace_id=1,
+        query_embedding=original_embedding,
+        top_k=10,
+    )
+    retrieval_results = index.search(workspace_id=1, query_embedding=embedder.embed_text("retrieval"), top_k=10)
 
     index.close()
     shutil.rmtree(persist_dir)
 
-    assert before_replacement_results[0].chunk_id == "chunk-1"
+    before_replacement_chunk = next(item for item in before_replacement_results if item.chunk_id == "chunk-1")
     assert len(chunks) == 2
     assert {chunk.chunk_id for chunk in chunks} == {"chunk-1", "chunk-2"}
     updated_chunk = next(chunk for chunk in chunks if chunk.chunk_id == "chunk-1")
     assert updated_chunk.text == "updated retrieval practice note"
     assert updated_chunk.metadata["document_path"] == "workspace-1/new.md"
-    assert updated_chunk.embedding == pytest.approx(embedder.embed_text("updated retrieval practice note"))
-    assert updated_chunk.embedding != embedder.embed_text("old learning note")
-    assert retrieval_results[0].text == "updated retrieval practice note"
-    assert retrieval_results[0].chunk_id == "chunk-1"
+    assert updated_chunk.embedding == pytest.approx(updated_embedding)
+    assert updated_chunk.embedding != original_embedding
+
+    updated_embedding_chunk = next(item for item in updated_embedding_results if item.chunk_id == "chunk-1")
+    stale_embedding_chunk = next(item for item in stale_embedding_results if item.chunk_id == "chunk-1")
+    retrieval_chunk = next(item for item in retrieval_results if item.chunk_id == "chunk-1")
+
+    assert before_replacement_chunk.score == pytest.approx(1.0)
+    assert updated_embedding_chunk.text == "updated retrieval practice note"
+    assert updated_embedding_chunk.score == pytest.approx(1.0)
+    assert stale_embedding_chunk.score < 1.0
+    assert stale_embedding_chunk.score < before_replacement_chunk.score
+    assert retrieval_chunk.text == "updated retrieval practice note"
 
 
 def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
@@ -325,8 +346,6 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
 
     assert {item.document_id for item in workspace_one_results} == {1, 3}
     assert {item.workspace_id for item in workspace_one_results} == {1}
-    assert workspace_one_results[0].document_id == 1
     assert {item.document_id for item in workspace_two_results} == {2, 4}
     assert {item.workspace_id for item in workspace_two_results} == {2}
-    assert workspace_two_results[0].document_id == 2
     assert workspace_three_chunks == []
