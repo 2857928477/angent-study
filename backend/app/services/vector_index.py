@@ -78,11 +78,10 @@ class ChromaVectorIndex:
         return self._client.get_or_create_collection(name=self._collection_name(workspace_id))
 
     def _get_collection(self, workspace_id: int):
-        collection_name = self._collection_name(workspace_id)
-        for collection in self._client.list_collections():
-            if collection.name == collection_name:
-                return self._client.get_collection(name=collection_name)
-        return None
+        try:
+            return self._client.get_collection(name=self._collection_name(workspace_id))
+        except chromadb.errors.NotFoundError:
+            return None
 
     def upsert_chunks(self, *, workspace_id: int, chunks: list[VectorChunk]) -> None:
         if not chunks:

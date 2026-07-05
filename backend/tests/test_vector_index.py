@@ -1,5 +1,7 @@
 import shutil
 
+import chromadb
+
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.vector_index import ChromaVectorIndex, InMemoryVectorIndex, VectorChunk
 
@@ -165,3 +167,28 @@ def test_chroma_vector_index_delete_document_on_unknown_workspace_is_noop(tmp_pa
 
     assert results == []
     assert collection_names == []
+
+
+def test_chroma_vector_index_unknown_workspace_reads_use_direct_collection_lookup(tmp_path, monkeypatch) -> None:
+    persist_dir = tmp_path / "chroma"
+    embedder = HashEmbeddingProvider(dimension=8)
+    index = ChromaVectorIndex(str(persist_dir))
+
+    def fail_list_collections():
+        raise AssertionError("list_collections should not be called on unknown-workspace read paths")
+
+    def raise_not_found(*, name: str):
+        raise chromadb.errors.NotFoundError(f"Collection [{name}] does not exist")
+
+    monkeypatch.setattr(index._client, "list_collections", fail_list_collections)
+    monkeypatch.setattr(index._client, "get_collection", raise_not_found)
+
+    search_results = index.search(workspace_id=99, query_embedding=embedder.embed_text("learning"), top_k=3)
+    chunks = index.list_chunks(workspace_id=99)
+    index.delete_document(workspace_id=99, document_id=123)
+
+    index.close()
+    shutil.rmtree(persist_dir)
+
+    assert search_results == []
+    assert chunks == []
