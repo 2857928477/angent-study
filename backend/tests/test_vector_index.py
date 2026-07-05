@@ -209,9 +209,24 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
                 text="old learning note",
                 embedding=embedder.embed_text("old learning note"),
                 metadata={"document_path": "workspace-1/old.md"},
+            ),
+            VectorChunk(
+                chunk_id="chunk-2",
+                document_id=2,
+                workspace_id=1,
+                text="learning reference guide",
+                embedding=embedder.embed_text("learning reference guide"),
+                metadata={"document_path": "workspace-1/reference.md"},
             )
         ],
     )
+
+    before_replacement_results = index.search(
+        workspace_id=1,
+        query_embedding=embedder.embed_text("old"),
+        top_k=3,
+    )
+
     index.upsert_chunks(
         workspace_id=1,
         chunks=[
@@ -233,14 +248,19 @@ def test_chroma_vector_index_reuses_chunk_id_without_leaving_stale_data(tmp_path
     index.close()
     shutil.rmtree(persist_dir)
 
-    assert len(chunks) == 1
-    assert chunks[0].text == "updated retrieval practice note"
-    assert chunks[0].metadata["document_path"] == "workspace-1/new.md"
+    assert before_replacement_results[0].chunk_id == "chunk-1"
+    assert len(chunks) == 2
+    assert {chunk.chunk_id for chunk in chunks} == {"chunk-1", "chunk-2"}
+    updated_chunk = next(chunk for chunk in chunks if chunk.chunk_id == "chunk-1")
+    assert updated_chunk.text == "updated retrieval practice note"
+    assert updated_chunk.metadata["document_path"] == "workspace-1/new.md"
     assert retrieval_results[0].text == "updated retrieval practice note"
-    assert len(old_term_results) == 1
-    assert old_term_results[0].chunk_id == "chunk-1"
-    assert old_term_results[0].text == "updated retrieval practice note"
-    assert old_term_results[0].metadata["document_path"] == "workspace-1/new.md"
+    assert retrieval_results[0].chunk_id == "chunk-1"
+    assert len(old_term_results) == 2
+    assert old_term_results[0].chunk_id == "chunk-2"
+    assert old_term_results[1].chunk_id == "chunk-1"
+    assert old_term_results[1].text == "updated retrieval practice note"
+    assert old_term_results[1].metadata["document_path"] == "workspace-1/new.md"
 
 
 def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
@@ -298,7 +318,7 @@ def test_chroma_vector_index_keeps_workspaces_isolated(tmp_path) -> None:
     )
     workspace_two_results = index.search(
         workspace_id=2,
-        query_embedding=embedder.embed_text("learning"),
+        query_embedding=embedder.embed_text("cooking"),
         top_k=10,
     )
     workspace_three_chunks = index.list_chunks(workspace_id=3)
