@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, Response, UploadFile, status
 from sqlmodel import Session
 
 from backend.app.api.deps import require_current_user
@@ -99,7 +99,12 @@ def update_workspace_document(
         return _preview_payload(document, base_dir=request.app.state.settings.data_dir)
 
 
-@router.delete("/workspaces/{workspace_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/workspaces/{workspace_id}/documents/{document_id}",
+    response_model=None,
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
 def delete_workspace_document(workspace_id: int, document_id: int, request: Request) -> None:
     user = require_current_user(request)
     with Session(request.app.state.engine) as session:
