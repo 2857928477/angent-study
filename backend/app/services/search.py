@@ -112,7 +112,7 @@ def filter_search_results(
             continue
         if tag_filter:
             document_tags = {tag.lower() for tag in document.tags}
-            if not document_tags.intersection(tag_filter):
+            if not tag_filter.issubset(document_tags):
                 continue
         filtered.append(result)
     return filtered
