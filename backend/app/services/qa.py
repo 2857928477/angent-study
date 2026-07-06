@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from sqlmodel import Session
 
-from backend.app.models.document import Document
+from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.documents import list_documents
 from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
 from backend.app.services.search_service import build_excerpt_location
@@ -44,7 +44,13 @@ def ask_workspace_question(
 
     documents = list_documents(session, workspace_id=workspace_id)
     documents_by_id = {document.id: document for document in documents}
-    if document_id is not None and document_id not in documents_by_id:
+    eligible_documents_by_id = _filter_documents_for_question(
+        documents_by_id=documents_by_id,
+        document_id=document_id,
+        tags=tags,
+        file_extension=file_extension,
+    )
+    if not eligible_documents_by_id:
         return _build_refusal(question=normalized_question, citations=[])
 
     results = _retrieve_candidates(
@@ -56,7 +62,7 @@ def ask_workspace_question(
         file_extension=file_extension,
         vector_index=vector_index,
         embedder=embedder,
-        documents_by_id=documents_by_id,
+        documents_by_id=eligible_documents_by_id,
     )
     if not results:
         return _build_refusal(question=normalized_question, citations=[])
@@ -68,7 +74,7 @@ def ask_workspace_question(
     )
     citations = [
         _citation_payload(
-            document=documents_by_id.get(result.document_id),
+            document=eligible_documents_by_id.get(result.document_id),
             result=result,
             base_dir=base_dir,
         )
@@ -137,6 +143,31 @@ def _retrieve_candidates(
         file_extension=file_extension,
     )
     return filtered[:_SEARCH_LIMIT]
+
+
+def _filter_documents_for_question(
+    *,
+    documents_by_id: dict[int, Document],
+    document_id: int | None,
+    tags: list[str] | None,
+    file_extension: str | None,
+) -> dict[int, Document]:
+    tag_filter = {tag.strip().lower() for tag in tags or [] if tag.strip()}
+    extension_filter = (file_extension or "").strip().lstrip(".").lower()
+    filtered: dict[int, Document] = {}
+    for current_id, document in documents_by_id.items():
+        if document.status != DocumentStatus.completed:
+            continue
+        if document_id is not None and document.id != document_id:
+            continue
+        if extension_filter and document.file_extension.lower() != extension_filter:
+            continue
+        if tag_filter:
+            document_tags = {tag.lower() for tag in document.tags}
+            if not tag_filter.issubset(document_tags):
+                continue
+        filtered[current_id] = document
+    return filtered
 
 
 def _select_evidence(*, question: str, results: list[SearchResult], rerank_provider) -> list[SearchResult]:

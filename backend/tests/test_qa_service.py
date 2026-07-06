@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from sqlmodel import Session
 
 from backend.app.models.document import Document, DocumentStatus
@@ -193,6 +194,51 @@ def test_ask_workspace_question_refuses_unknown_document_without_retrieval_or_mo
             document_id=foreign_document.id,
             tags=None,
             file_extension=None,
+            vector_index=vector_index,
+            embedder=ForbiddenEmbeddingProvider(),
+            chat_provider=ForbiddenChatProvider(),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "insufficient_evidence"
+    assert result["citations"] == []
+
+
+@pytest.mark.parametrize(
+    ("tags", "file_extension"),
+    [
+        (["biology"], None),
+        (None, "pdf"),
+    ],
+)
+def test_ask_workspace_question_refuses_unmatched_filters_without_retrieval_or_model_calls(
+    engine,
+    tags: list[str] | None,
+    file_extension: str | None,
+):
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        document.tags = ["memory"]
+        session.add(document)
+        session.commit()
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=tags,
+            file_extension=file_extension,
             vector_index=vector_index,
             embedder=ForbiddenEmbeddingProvider(),
             chat_provider=ForbiddenChatProvider(),
