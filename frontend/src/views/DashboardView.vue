@@ -158,6 +158,7 @@
           </div>
         </div>
 
+        <p v-if="qaErrorMessage" class="section-hint error-hint">{{ qaErrorMessage }}</p>
         <article v-if="qaResult" class="qa-result-card">
           <p class="qa-result-status" :data-grounded="qaResult.grounded">
             {{ qaResult.grounded ? 'Grounded answer' : 'Insufficient evidence' }}
@@ -709,6 +710,7 @@ async function handleWorkspaceChange(workspaceId: number | null) {
   knowledgeTagFilter.value = ''
   knowledgeExtensionFilter.value = ''
   limitKnowledgeSearchToCurrentDocument.value = false
+  clearQaState()
   isDetailOpen.value = false
   await loadDocuments()
 }
@@ -736,6 +738,15 @@ function extractErrorMessage(error: unknown, fallback: string) {
     }
   }
   return fallback
+}
+
+function clearQaState({ clearQuestion = true }: { clearQuestion?: boolean } = {}) {
+  if (clearQuestion) {
+    qaQuestion.value = ''
+  }
+  qaResult.value = null
+  qaErrorMessage.value = ''
+  limitQaToCurrentDocument.value = false
 }
 
 function toggleKnowledgeSearchScope() {
@@ -998,6 +1009,7 @@ watch(isDetailOpen, (open) => {
   filenameDraft.value = ''
   tagDraft.value = ''
   limitKnowledgeSearchToCurrentDocument.value = false
+  limitQaToCurrentDocument.value = false
   syncStatusPolling()
 })
 

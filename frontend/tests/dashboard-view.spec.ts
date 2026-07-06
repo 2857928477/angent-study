@@ -1807,3 +1807,107 @@ test('opens the cited document through the existing detail flow', async () => {
   expect((wrapper.vm as any).documentDetail.filename).toBe('notes.md')
   expect((wrapper.vm as any).activeSearchResult.section_heading).toBe('Chapter 4')
 })
+
+test('shows the latest QA request error when the ask request fails', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+  mockedApi.post.mockRejectedValueOnce({
+    response: {
+      data: {
+        detail: 'QA backend unavailable',
+      },
+    },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What does the document say about retrieval practice?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect((wrapper.vm as any).qaErrorMessage).toBe('QA backend unavailable')
+  expect(wrapper.text()).toContain('QA backend unavailable')
+})
+
+test('clears QA state after switching workspace', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace(), createSecondWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            id: 21,
+            workspace_id: 2,
+            filename: 'guide.pdf',
+            file_extension: 'pdf',
+            storage_path: 'workspaces/2/documents/21/original/guide.pdf',
+          }),
+        ],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What does the document say about retrieval practice?'
+  ;(wrapper.vm as any).qaResult = createQAResponse()
+  ;(wrapper.vm as any).qaErrorMessage = 'Old QA error'
+  ;(wrapper.vm as any).limitQaToCurrentDocument = true
+
+  const workspaceSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
+  workspaceSelect.vm.$emit('update:modelValue', 2)
+  workspaceSelect.vm.$emit('change', 2)
+  await flushPromises()
+
+  expect((wrapper.vm as any).qaQuestion).toBe('')
+  expect((wrapper.vm as any).qaResult).toBeNull()
+  expect((wrapper.vm as any).qaErrorMessage).toBe('')
+  expect((wrapper.vm as any).limitQaToCurrentDocument).toBe(false)
+})
+
+test('turns off current-document QA scope when the detail drawer closes', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice strengthens long-term memory.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  ;(wrapper.vm as any).limitQaToCurrentDocument = true
+  ;(wrapper.vm as any).isDetailOpen = false
+  await flushPromises()
+
+  expect((wrapper.vm as any).limitQaToCurrentDocument).toBe(false)
+})
