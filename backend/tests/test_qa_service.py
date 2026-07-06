@@ -16,6 +16,16 @@ class StubChatProvider:
         return self.response
 
 
+class CapturingChatProvider:
+    def __init__(self, response: str) -> None:
+        self.response = response
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.response
+
+
 class StubRerankProvider:
     def rerank(self, query: str, candidates: list[str]) -> list[int]:
         return list(range(len(candidates)))
@@ -251,3 +261,48 @@ def test_ask_workspace_question_falls_back_to_original_order_when_rerank_is_inva
 
     assert result["grounded"] is True
     assert result["citations"][0]["chunk_id"] == f"doc-{document.id}-chunk-0"
+
+
+def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    chat_provider = CapturingChatProvider("Retrieval practice is useful.")
+    long_tail = " ".join(f"tail-token-{index}" for index in range(250))
+    long_text = f"# Chapter 4\nRetrieval practice is useful. {long_tail} FINAL_SENTINEL"
+
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text=long_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            long_text,
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=chat_provider,
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert chat_provider.prompts
+    assert "Retrieval practice is useful." in chat_provider.prompts[0]
+    assert "FINAL_SENTINEL" not in chat_provider.prompts[0]
+    assert "FINAL_SENTINEL" not in result["citations"][0]["excerpt"]
+    assert result["citations"][0]["excerpt"].endswith("...")

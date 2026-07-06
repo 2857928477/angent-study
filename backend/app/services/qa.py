@@ -17,6 +17,7 @@ _REFUSAL_REASON = "insufficient_evidence"
 _REFUSAL_ANSWER = "No sufficient evidence to answer this question."
 _SEARCH_LIMIT = 20
 _EVIDENCE_LIMIT = 5
+_EVIDENCE_EXCERPT_CHAR_LIMIT = 800
 
 
 def ask_workspace_question(
@@ -160,14 +161,15 @@ def _build_grounded_prompt(*, question: str, evidence: list[SearchResult]) -> st
         "Evidence:",
     ]
     for index, item in enumerate(evidence, start=1):
-        parts.append(f"[{index}] {item.text}")
+        parts.append(f"[{index}] {_evidence_excerpt(item.text)}")
     return "\n".join(parts)
 
 
 def _citation_payload(*, document: Document | None, result: SearchResult, base_dir: Path | None) -> dict[str, Any]:
+    excerpt = _evidence_excerpt(result.text)
     location = build_excerpt_location(
         document=document,
-        excerpt=result.text,
+        excerpt=excerpt,
         metadata=result.metadata,
         base_dir=base_dir,
     )
@@ -177,12 +179,19 @@ def _citation_payload(*, document: Document | None, result: SearchResult, base_d
         "workspace_id": result.workspace_id,
         "filename": document.filename if document is not None else "",
         "storage_path": location["storage_path"],
-        "excerpt": result.text,
+        "excerpt": excerpt,
         "score": result.score,
         "section_heading": location["section_heading"],
         "section_index": location["section_index"],
         "metadata": result.metadata,
     }
+
+
+def _evidence_excerpt(text: str) -> str:
+    normalized = " ".join(text.split())
+    if len(normalized) <= _EVIDENCE_EXCERPT_CHAR_LIMIT:
+        return normalized
+    return normalized[:_EVIDENCE_EXCERPT_CHAR_LIMIT].rstrip() + "..."
 
 
 def _is_valid_ranking(*, ranking: list[int], candidate_count: int) -> bool:
