@@ -140,6 +140,13 @@
             <h3>Grounded Answer</h3>
           </div>
           <div class="search-controls">
+            <el-button
+              :disabled="!documentDetail"
+              :type="limitQaToCurrentDocument ? 'primary' : 'default'"
+              @click="toggleQaScope"
+            >
+              Current document
+            </el-button>
             <el-input
               v-model="qaQuestion"
               placeholder="Ask one question against the active workspace"
@@ -157,10 +164,12 @@
           </p>
           <pre class="excerpt">{{ qaResult.answer }}</pre>
           <div v-if="qaResult.citations.length" class="citation-list">
-            <article
+            <button
               v-for="citation in qaResult.citations"
               :key="citation.chunk_id"
               class="citation-card"
+              type="button"
+              @click="openQaCitation(citation)"
             >
               <strong>{{ citation.filename }}</strong>
               <p class="search-location">
@@ -169,7 +178,7 @@
                 {{ citation.storage_path }}
               </p>
               <pre class="excerpt">{{ citation.excerpt }}</pre>
-            </article>
+            </button>
           </div>
         </article>
         <p v-else class="section-hint">
@@ -341,6 +350,7 @@ import {
   askWorkspaceQuestion as requestWorkspaceQuestion,
   type DocumentDetail,
   type DocumentSummary,
+  type QACitation,
   type QAAskResponse,
   type SearchResultItem,
   type UploadDocumentsResponse,
@@ -386,6 +396,7 @@ const qaQuestion = ref('')
 const isAskingQuestion = ref(false)
 const qaResult = ref<QAAskResponse | null>(null)
 const qaErrorMessage = ref('')
+const limitQaToCurrentDocument = ref(false)
 
 function isDocumentProcessing(status: string | null | undefined) {
   return status === 'pending' || status === 'processing'
@@ -732,6 +743,31 @@ function toggleKnowledgeSearchScope() {
   limitKnowledgeSearchToCurrentDocument.value = !limitKnowledgeSearchToCurrentDocument.value
 }
 
+function buildQaCitationResult(citation: QACitation): SearchResultItem {
+  return {
+    chunk_id: citation.chunk_id,
+    document_id: citation.document_id,
+    workspace_id: citation.workspace_id,
+    text: citation.excerpt,
+    score: citation.score,
+    metadata: citation.metadata,
+    filename: citation.filename,
+    storage_path: citation.storage_path,
+    section_heading: citation.section_heading,
+    section_index: citation.section_index,
+  }
+}
+
+function toggleQaScope() {
+  if (!documentDetail.value) return
+  limitQaToCurrentDocument.value = !limitQaToCurrentDocument.value
+}
+
+async function openQaCitation(citation: QACitation) {
+  activeSearchResult.value = buildQaCitationResult(citation)
+  await loadDocumentDetail(citation.document_id, { open: true })
+}
+
 async function runKnowledgeSearch() {
   if (!selectedWorkspaceId.value || !knowledgeQuery.value.trim()) {
     searchResults.value = []
@@ -779,6 +815,9 @@ async function askDashboardQuestion() {
       {
         question,
         mode: searchMode.value,
+        ...(limitQaToCurrentDocument.value && documentDetail.value
+          ? { document_id: documentDetail.value.id }
+          : {}),
       },
       session.accessToken,
     )
@@ -974,6 +1013,8 @@ defineExpose({
   isAskingQuestion,
   lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
+  limitQaToCurrentDocument,
+  openQaCitation,
   qaErrorMessage,
   qaQuestion,
   qaResult,
@@ -995,6 +1036,7 @@ defineExpose({
   openDocumentDetail,
   refreshDocuments,
   saveTags,
+  toggleQaScope,
   toggleKnowledgeSearchScope,
   uploadDocuments,
 })
@@ -1147,6 +1189,12 @@ defineExpose({
   cursor: pointer;
 }
 
+.citation-card {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
 .qa-result-status {
   margin: 0 0 12px;
   font-size: 12px;
@@ -1154,6 +1202,10 @@ defineExpose({
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #0f766e;
+}
+
+.qa-result-status[data-grounded='false'] {
+  color: #b45309;
 }
 
 .document-card {

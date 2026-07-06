@@ -1693,3 +1693,117 @@ test('does not send a QA request for a blank question', async () => {
   expect(mockedApi.post).not.toHaveBeenCalled()
   expect((wrapper.vm as any).qaResult).toBeNull()
 })
+
+test('renders refusal answers and preserves citations returned by the backend', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: createQAResponse({
+      answer: 'The available evidence is not sufficient to answer this question.',
+      grounded: false,
+      reason: 'insufficient_evidence',
+    }),
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What does the document say about spaced repetition?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect((wrapper.vm as any).qaResult.grounded).toBe(false)
+  expect(wrapper.text()).toContain(
+    'The available evidence is not sufficient to answer this question.',
+  )
+  expect(wrapper.text()).toContain('notes.md')
+})
+
+test('sends document_id when current-document QA scope is enabled', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice strengthens long-term memory.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: createQAResponse(),
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  ;(wrapper.vm as any).limitQaToCurrentDocument = true
+  ;(wrapper.vm as any).qaQuestion = 'What does the current document say about retrieval practice?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/qa/ask',
+    {
+      question: 'What does the current document say about retrieval practice?',
+      mode: 'hybrid',
+      document_id: 9,
+    },
+    expect.any(Object),
+  )
+})
+
+test('opens the cited document through the existing detail flow', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice strengthens long-term memory.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: createQAResponse(),
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What does the document say about retrieval practice?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+  await (wrapper.vm as any).openQaCitation(createQACitation())
+  await flushPromises()
+
+  expect((wrapper.vm as any).isDetailOpen).toBe(true)
+  expect((wrapper.vm as any).documentDetail.filename).toBe('notes.md')
+  expect((wrapper.vm as any).activeSearchResult.section_heading).toBe('Chapter 4')
+})
