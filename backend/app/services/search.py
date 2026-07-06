@@ -119,5 +119,30 @@ def filter_search_results(
     return filtered
 
 
+def filter_documents_for_search(
+    *,
+    documents_by_id: dict[int, Document],
+    document_id: int | None = None,
+    tags: list[str] | None = None,
+    file_extension: str | None = None,
+) -> dict[int, Document]:
+    tag_filter = {tag.strip().lower() for tag in tags or [] if tag.strip()}
+    extension_filter = (file_extension or "").strip().lstrip(".").lower()
+    filtered: dict[int, Document] = {}
+    for current_id, document in documents_by_id.items():
+        if document.status != DocumentStatus.completed:
+            continue
+        if document_id is not None and document.id != document_id:
+            continue
+        if extension_filter and document.file_extension.lower() != extension_filter:
+            continue
+        if tag_filter:
+            document_tags = {tag.lower() for tag in document.tags}
+            if not tag_filter.issubset(document_tags):
+                continue
+        filtered[current_id] = document
+    return filtered
+
+
 def _normalize_tokens(value: str) -> list[str]:
     return [token.lower() for token in _TOKEN_PATTERN.findall(value)]

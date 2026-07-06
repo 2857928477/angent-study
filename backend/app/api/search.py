@@ -8,7 +8,12 @@ from sqlmodel import Session
 from backend.app.api.deps import require_current_user
 from backend.app.models.document import Document
 from backend.app.services.documents import list_documents
-from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
+from backend.app.services.search import (
+    combine_search_candidates,
+    filter_documents_for_search,
+    filter_search_results,
+    rank_keyword_candidates,
+)
 from backend.app.services.search_service import build_excerpt_location
 from backend.app.services.workspaces import get_workspace_for_owner
 
@@ -36,6 +41,17 @@ def search_workspace(
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=404, detail="Workspace not found")
+        documents = list_documents(session, workspace_id=workspace.id)
+        documents_by_id = {document.id: document for document in documents}
+        eligible_documents_by_id = filter_documents_for_search(
+            documents_by_id=documents_by_id,
+            document_id=document_id,
+            tags=tags,
+            file_extension=file_extension,
+        )
+        if not eligible_documents_by_id:
+            return {"items": []}
+
         services = request.app.state.services
         search_limit = 100
         semantic_results = []
@@ -67,18 +83,16 @@ def search_workspace(
             )
         results = [result for result in results if result.score > 0]
 
-        documents = list_documents(session, workspace_id=workspace.id)
-        documents_by_id = {document.id: document for document in documents}
         results = filter_search_results(
             results=results,
-            documents_by_id=documents_by_id,
+            documents_by_id=eligible_documents_by_id,
             document_id=document_id,
             tags=tags,
             file_extension=file_extension,
         )[:10]
         items = []
         for result in results:
-            document = documents_by_id.get(result.document_id) or session.get(Document, result.document_id)
+            document = eligible_documents_by_id.get(result.document_id) or session.get(Document, result.document_id)
             location = build_excerpt_location(
                 document=document,
                 excerpt=result.text,

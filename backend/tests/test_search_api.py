@@ -3,6 +3,11 @@ from sqlmodel import Session
 from backend.app.models.document import Document, DocumentStatus
 
 
+class ForbiddenEmbeddingProvider:
+    def embed_text(self, text: str) -> list[float]:
+        raise AssertionError("unmatched filters should skip embedding")
+
+
 def test_search_returns_uploaded_document(client):
     login = client.post(
         "/api/auth/login",
@@ -217,3 +222,33 @@ def test_search_rejects_query_without_searchable_text(client):
 
     assert response.status_code == 422
     assert response.json()["detail"] == "Search query must include searchable text"
+
+
+def test_search_returns_empty_without_embedding_when_filters_match_no_documents(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    document = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"retrieval notes", "text/plain")},
+    ).json()["documents"][0]
+    client.patch(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+        json={"tags": ["study"]},
+    )
+    client.app.state.services.embedder = ForbiddenEmbeddingProvider()
+
+    response = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "retrieval", "tags": ["biology"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []
