@@ -45,6 +45,7 @@ def rank_keyword_candidates(
             metadata=chunk.metadata,
         )
         for chunk in candidates
+        if chunk.workspace_id == workspace_id
     ]
     ranked.sort(key=lambda item: item.score, reverse=True)
     return ranked

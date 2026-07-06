@@ -38,6 +38,32 @@ def test_rank_keyword_candidates_orders_best_match_first() -> None:
     assert ranked[0].score > ranked[1].score
 
 
+def test_rank_keyword_candidates_filters_candidates_by_workspace() -> None:
+    candidates = [
+        VectorChunk(
+            chunk_id="workspace-1",
+            document_id=1,
+            workspace_id=1,
+            text="retrieval pipeline details",
+            embedding=[],
+            metadata={},
+        ),
+        VectorChunk(
+            chunk_id="workspace-2",
+            document_id=2,
+            workspace_id=2,
+            text="retrieval pipeline details from another workspace",
+            embedding=[],
+            metadata={},
+        ),
+    ]
+
+    ranked = rank_keyword_candidates(workspace_id=1, query="retrieval", candidates=candidates)
+
+    assert [item.workspace_id for item in ranked] == [1]
+    assert [item.document_id for item in ranked] == [1]
+
+
 def test_combine_search_candidates_merges_semantic_and_keyword_scores() -> None:
     semantic = [
         SearchResult(
