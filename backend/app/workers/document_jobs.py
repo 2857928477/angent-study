@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from backend.app.models.document import Document, DocumentStatus
+from backend.app.services.documents import claim_pending_document
 from backend.app.services.pipeline import DocumentProcessingPipeline
 
 
@@ -15,10 +15,8 @@ def process_document_job(
     document_id: int,
     base_dir: Path,
 ):
-    document = session.get(Document, document_id)
-    if document is None:
-        return None
-    if document.status is not DocumentStatus.pending:
+    claimed_document = claim_pending_document(session, document_id=document_id)
+    if claimed_document is None:
         return None
     return pipeline.process_document(session, document_id=document_id, base_dir=base_dir)
 

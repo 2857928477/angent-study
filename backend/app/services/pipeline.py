@@ -44,9 +44,8 @@ class DocumentProcessingPipeline:
         document = session.get(Document, document_id)
         if document is None:
             raise ValueError(f"Document {document_id} not found")
-        document.status = DocumentStatus.processing
-        session.add(document)
-        session.commit()
+        if document.status is not DocumentStatus.processing:
+            raise ValueError(f"Document {document_id} must be claimed before processing")
 
         file_path = base_dir / document.storage_path
         self.vector_index.delete_document(workspace_id=document.workspace_id, document_id=document.id)
@@ -54,7 +53,11 @@ class DocumentProcessingPipeline:
         try:
             file_bytes = file_path.read_bytes()
             document_kind = classify_document_kind(document.filename, file_bytes, mime_type=document.mime_type)
-            extracted = self._extract_document_text(file_path, mime_type=document.mime_type, document_kind=document_kind)
+            extracted = self._extract_document_text(
+                file_path,
+                mime_type=document.mime_type,
+                document_kind=document_kind,
+            )
             text = extracted.text
         except Exception as exc:
             metadata = dict(document.extra_metadata)

@@ -10,13 +10,13 @@ from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.bootstrap import bootstrap_initial_data
-from backend.app.services.documents import create_document_record
+from backend.app.services.documents import claim_pending_document, create_document_record
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.extractors import PlainTextExtractor
 from backend.app.services.runtime import build_runtime_services
 from backend.app.services import ocr as ocr_module
 from backend.app.services.ocr import PaddleOcrProvider
-from backend.app.services.pipeline import DocumentProcessingPipeline
+from backend.app.services.pipeline import DocumentProcessingPipeline, ProcessingResult
 from backend.app.services.vector_index import InMemoryVectorIndex
 from backend.app.workers.document_jobs import process_document_job, run_document_job
 
@@ -48,6 +48,11 @@ class StubOcrProvider:
         if self.error is not None:
             raise RuntimeError(self.error)
         return self.pdf_text
+
+
+def _claim_document(session: Session, document_id: int) -> None:
+    claimed = claim_pending_document(session, document_id=document_id)
+    assert claimed is not None
 
 
 def test_ocr_module_import_does_not_require_paddleocr_until_engine_is_requested(monkeypatch) -> None:
@@ -234,6 +239,7 @@ def test_document_processing_pipeline_completes_text_document(tmp_path: Path) ->
             base_dir=settings.data_dir,
             mime_type="text/plain",
         )
+        _claim_document(session, document.id)
 
     with Session(engine) as session:
         result = pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
@@ -245,6 +251,62 @@ def test_document_processing_pipeline_completes_text_document(tmp_path: Path) ->
     assert result.chunk_count >= 1
     assert refreshed.status == DocumentStatus.completed
     assert index.search(workspace_id=1, query_embedding=HashEmbeddingProvider(dimension=8).embed_text("overview"))
+
+
+def test_process_document_job_claims_pending_document_before_running_pipeline(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"claim before pipeline",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document_id = document.id
+
+    class PipelineSpy:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def process_document(self, session: Session, *, document_id: int, base_dir: Path):
+            self.calls += 1
+            claimed = session.get(Document, document_id)
+            assert claimed is not None
+            assert claimed.status == DocumentStatus.processing
+            claimed.status = DocumentStatus.completed
+            session.add(claimed)
+            session.commit()
+            return ProcessingResult(document_id=document_id, chunk_count=0, section_count=0)
+
+    pipeline = PipelineSpy()
+
+    with Session(engine) as session:
+        first = process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document_id,
+            base_dir=settings.data_dir,
+        )
+        second = process_document_job(
+            session,
+            pipeline=pipeline,
+            document_id=document_id,
+            base_dir=settings.data_dir,
+        )
+        refreshed = session.get(Document, document_id)
+
+    assert first is not None
+    assert second is None
+    assert pipeline.calls == 1
+    assert refreshed is not None
+    assert refreshed.status == DocumentStatus.completed
 
 
 def test_document_processing_pipeline_uses_ocr_for_image_documents(tmp_path: Path) -> None:
@@ -270,6 +332,7 @@ def test_document_processing_pipeline_uses_ocr_for_image_documents(tmp_path: Pat
             base_dir=settings.data_dir,
             mime_type="image/png",
         )
+        _claim_document(session, document.id)
 
     with Session(engine) as session:
         result = pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
@@ -309,6 +372,7 @@ def test_document_processing_pipeline_keeps_text_pdf_on_text_extraction(tmp_path
             base_dir=settings.data_dir,
             mime_type="application/pdf",
         )
+        _claim_document(session, document.id)
 
     with Session(engine) as session:
         pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
@@ -344,6 +408,7 @@ def test_document_processing_pipeline_falls_back_to_ocr_for_scanned_pdf(tmp_path
             base_dir=settings.data_dir,
             mime_type="application/pdf",
         )
+        _claim_document(session, document.id)
 
     with Session(engine) as session:
         result = pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
@@ -458,14 +523,10 @@ def test_document_processing_pipeline_marks_failed_and_clears_chunks_when_storag
             base_dir=settings.data_dir,
             mime_type="text/plain",
         )
+        _claim_document(session, document.id)
 
     with Session(engine) as session:
-        process_document_job(
-            session,
-            pipeline=pipeline,
-            document_id=document.id,
-            base_dir=settings.data_dir,
-        )
+        pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
         refreshed = session.get(Document, document.id)
 
     storage_path = settings.data_dir / refreshed.storage_path
@@ -477,12 +538,8 @@ def test_document_processing_pipeline_marks_failed_and_clears_chunks_when_storag
         retried.status = DocumentStatus.pending
         session.add(retried)
         session.commit()
-        result = process_document_job(
-            session,
-            pipeline=pipeline,
-            document_id=document.id,
-            base_dir=settings.data_dir,
-        )
+        _claim_document(session, document.id)
+        result = pipeline.process_document(session, document_id=document.id, base_dir=settings.data_dir)
         failed_document = session.get(Document, document.id)
 
     assert result.chunk_count == 0
