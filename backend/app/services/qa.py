@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from sqlmodel import Session
+
+from backend.app.models.document import Document
+from backend.app.services.documents import list_documents
+from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
+from backend.app.services.search_service import build_excerpt_location
+from backend.app.services.vector_index import SearchResult
+
+QAMode = Literal["semantic", "keyword", "hybrid"]
+
+_REFUSAL_REASON = "insufficient_evidence"
+_REFUSAL_ANSWER = "No sufficient evidence to answer this question."
+_SEARCH_LIMIT = 20
+_EVIDENCE_LIMIT = 5
+
+
+def ask_workspace_question(
+    *,
+    session: Session,
+    workspace_id: int,
+    question: str,
+    mode: QAMode,
+    document_id: int | None,
+    tags: list[str] | None,
+    file_extension: str | None,
+    vector_index,
+    embedder,
+    chat_provider,
+    rerank_provider,
+    base_dir: Path | None,
+) -> dict[str, Any]:
+    normalized_question = question.strip()
+    if not normalized_question:
+        raise ValueError("Question is required")
+
+    documents = list_documents(session, workspace_id=workspace_id)
+    documents_by_id = {document.id: document for document in documents}
+    results = _retrieve_candidates(
+        workspace_id=workspace_id,
+        question=normalized_question,
+        mode=mode,
+        document_id=document_id,
+        tags=tags,
+        file_extension=file_extension,
+        vector_index=vector_index,
+        embedder=embedder,
+        documents_by_id=documents_by_id,
+    )
+    if not results:
+        return _build_refusal(question=normalized_question, citations=[])
+
+    selected = _select_evidence(
+        question=normalized_question,
+        results=results,
+        rerank_provider=rerank_provider,
+    )
+    if not selected:
+        return _build_refusal(question=normalized_question, citations=[])
+
+    citations = [
+        _citation_payload(
+            document=documents_by_id.get(result.document_id),
+            result=result,
+            base_dir=base_dir,
+        )
+        for result in selected
+    ]
+    prompt = _build_grounded_prompt(question=normalized_question, evidence=selected)
+    answer = chat_provider.complete(prompt).strip()
+    if not answer or answer == "INSUFFICIENT_EVIDENCE":
+        return _build_refusal(question=normalized_question, citations=[])
+
+    return {
+        "question": normalized_question,
+        "answer": answer,
+        "grounded": True,
+        "reason": None,
+        "citations": citations,
+    }
+
+
+def _retrieve_candidates(
+    *,
+    workspace_id: int,
+    question: str,
+    mode: QAMode,
+    document_id: int | None,
+    tags: list[str] | None,
+    file_extension: str | None,
+    vector_index,
+    embedder,
+    documents_by_id: dict[int, Document],
+) -> list[SearchResult]:
+    semantic_results: list[SearchResult] = []
+    if mode in {"semantic", "hybrid"}:
+        semantic_results = vector_index.search(
+            workspace_id=workspace_id,
+            query_embedding=embedder.embed_text(question),
+            top_k=_SEARCH_LIMIT,
+        )
+
+    keyword_results: list[SearchResult] = []
+    if mode in {"keyword", "hybrid"}:
+        keyword_results = rank_keyword_candidates(
+            workspace_id=workspace_id,
+            query=question,
+            candidates=vector_index.list_chunks(workspace_id=workspace_id),
+        )
+
+    if mode == "semantic":
+        ranked = semantic_results
+    elif mode == "keyword":
+        ranked = keyword_results
+    else:
+        ranked = combine_search_candidates(
+            semantic_results=semantic_results,
+            keyword_results=keyword_results,
+            top_k=_SEARCH_LIMIT,
+        )
+
+    filtered = filter_search_results(
+        results=[result for result in ranked if result.score > 0],
+        documents_by_id=documents_by_id,
+        document_id=document_id,
+        tags=tags,
+        file_extension=file_extension,
+    )
+    return filtered[:_SEARCH_LIMIT]
+
+
+def _select_evidence(*, question: str, results: list[SearchResult], rerank_provider) -> list[SearchResult]:
+    if not results:
+        return []
+    window = results[:_EVIDENCE_LIMIT]
+    ranking = rerank_provider.rerank(question, [item.text for item in window])
+    if ranking:
+        window = [window[index] for index in ranking if 0 <= index < len(window)]
+
+    selected: list[SearchResult] = []
+    seen_texts: set[str] = set()
+    for result in window:
+        normalized = " ".join(result.text.split())
+        if not normalized or normalized in seen_texts:
+            continue
+        seen_texts.add(normalized)
+        selected.append(result)
+    return selected
+
+
+def _build_grounded_prompt(*, question: str, evidence: list[SearchResult]) -> str:
+    parts = [
+        "You answer only from the provided evidence.",
+        "If the evidence is insufficient, return INSUFFICIENT_EVIDENCE.",
+        f"Question: {question}",
+        "Evidence:",
+    ]
+    for index, item in enumerate(evidence, start=1):
+        parts.append(f"[{index}] {item.text}")
+    return "\n".join(parts)
+
+
+def _citation_payload(*, document: Document | None, result: SearchResult, base_dir: Path | None) -> dict[str, Any]:
+    location = build_excerpt_location(
+        document=document,
+        excerpt=result.text,
+        metadata=result.metadata,
+        base_dir=base_dir,
+    )
+    return {
+        "chunk_id": result.chunk_id,
+        "document_id": result.document_id,
+        "workspace_id": result.workspace_id,
+        "filename": document.filename if document is not None else "",
+        "storage_path": location["storage_path"],
+        "excerpt": result.text,
+        "score": result.score,
+        "section_heading": location["section_heading"],
+        "section_index": location["section_index"],
+        "metadata": result.metadata,
+    }
+
+
+def _build_refusal(*, question: str, citations: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "question": question,
+        "answer": _REFUSAL_ANSWER,
+        "grounded": False,
+        "reason": _REFUSAL_REASON,
+        "citations": citations,
+    }

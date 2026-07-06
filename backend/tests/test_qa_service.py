@@ -1,0 +1,172 @@
+from pathlib import Path
+
+from sqlmodel import Session
+
+from backend.app.models.document import Document, DocumentStatus
+from backend.app.services.embeddings import HashEmbeddingProvider
+from backend.app.services.qa import ask_workspace_question
+from backend.app.services.vector_index import InMemoryVectorIndex, VectorChunk
+
+
+class StubChatProvider:
+    def __init__(self, response: str) -> None:
+        self.response = response
+
+    def complete(self, prompt: str) -> str:
+        return self.response
+
+
+class StubRerankProvider:
+    def rerank(self, query: str, candidates: list[str]) -> list[int]:
+        return list(range(len(candidates)))
+
+
+def _create_document(
+    session: Session,
+    *,
+    workspace_id: int,
+    owner_user_id: int,
+    filename: str,
+    text: str,
+) -> Document:
+    document = Document(
+        workspace_id=workspace_id,
+        owner_user_id=owner_user_id,
+        filename=filename,
+        file_extension=Path(filename).suffix.lstrip("."),
+        file_hash=f"hash-{filename}",
+        storage_path=f"workspace_{workspace_id}/{filename}",
+        mime_type="text/markdown",
+        page_count=1,
+        file_size=len(text.encode("utf-8")),
+        status=DocumentStatus.completed,
+        extra_metadata={"extracted_text": text},
+    )
+    session.add(document)
+    session.commit()
+    session.refresh(document)
+    return document
+
+
+def _index_document(
+    vector_index: InMemoryVectorIndex,
+    embedder: HashEmbeddingProvider,
+    document: Document,
+    text: str,
+) -> None:
+    vector_index.upsert_chunks(
+        workspace_id=document.workspace_id,
+        chunks=[
+            VectorChunk(
+                chunk_id=f"doc-{document.id}-chunk-0",
+                document_id=document.id,
+                workspace_id=document.workspace_id,
+                text=text,
+                embedding=embedder.embed_text(text),
+                metadata={"document_path": document.storage_path},
+            )
+        ],
+    )
+
+
+def test_ask_workspace_question_returns_grounded_answer_with_citations(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("Retrieval practice strengthens long-term memory."),
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert result["reason"] is None
+    assert result["answer"] == "Retrieval practice strengthens long-term memory."
+    assert len(result["citations"]) == 1
+    assert result["citations"][0]["filename"] == "notes.md"
+    assert result["citations"][0]["section_heading"] == "Chapter 4"
+
+
+def test_ask_workspace_question_refuses_when_no_evidence_is_found(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about spaced repetition?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("This should not be used."),
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "insufficient_evidence"
+    assert result["citations"] == []
+    assert "evidence" in result["answer"].lower()
+
+
+def test_ask_workspace_question_refuses_when_provider_returns_empty_text(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider(""),
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "insufficient_evidence"
