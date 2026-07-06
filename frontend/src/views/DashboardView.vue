@@ -171,6 +171,12 @@
                 <dd>{{ document.tags.length ? document.tags.join('、') : '未设置' }}</dd>
               </div>
             </dl>
+            <p
+              v-if="document.status === 'failed'"
+              class="panel-hint error-hint document-card__failure"
+            >
+              {{ getDocumentFailureMessage(document) }}
+            </p>
           </article>
         </div>
       </section>
@@ -334,6 +340,22 @@ const processingCount = computed(() =>
   documents.value.filter((document) => isDocumentProcessing(document.status)).length,
 )
 
+type FailureMetadataCarrier = {
+  status: string
+  metadata: Record<string, unknown>
+}
+
+function getDocumentFailureMessage(document: FailureMetadataCarrier | null | undefined) {
+  if (!document || document.status !== 'failed') {
+    return ''
+  }
+  const candidate = document.metadata?.ocr_error
+  if (typeof candidate === 'string' && candidate.trim()) {
+    return candidate
+  }
+  return '处理失败，请打开详情查看原因。'
+}
+
 const filteredDocuments = computed(() => {
   const keyword = searchKeyword.value.trim().toLowerCase()
   const extension = documentExtensionFilter.value.trim().toLowerCase().replace(/^\.+/, '')
@@ -362,12 +384,7 @@ const filteredDocuments = computed(() => {
   })
 })
 
-const ocrErrorMessage = computed(() => {
-  const metadata = documentDetail.value?.metadata
-  if (!metadata || typeof metadata !== 'object') return ''
-  const candidate = metadata.ocr_error
-  return typeof candidate === 'string' ? candidate : ''
-})
+const ocrErrorMessage = computed(() => getDocumentFailureMessage(documentDetail.value))
 
 function authHeader() {
   return { Authorization: `Bearer ${session.accessToken}` }
@@ -1070,6 +1087,10 @@ defineExpose({
   margin: 0;
   color: #64748b;
   word-break: break-all;
+}
+
+.document-card__failure {
+  margin-top: 12px;
 }
 
 .loading-shell,

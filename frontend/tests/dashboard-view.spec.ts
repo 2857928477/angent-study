@@ -371,6 +371,49 @@ test('shows failure metadata for failed OCR document detail', async () => {
   expect(wrapper.text()).toContain('ocr failed')
 })
 
+test('shows failed document summary in the document list and detail drawer', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            filename: 'scan.png',
+            file_extension: 'png',
+            status: 'failed',
+            metadata: { ocr_used: true, ocr_error: 'ocr failed on page 1' },
+          }),
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({
+          filename: 'scan.png',
+          file_extension: 'png',
+          status: 'failed',
+          metadata: { ocr_used: true, ocr_error: 'ocr failed on page 1' },
+        }),
+        document_kind: 'image',
+        ocr_required: true,
+        preview_excerpt: '',
+        preview_sections: [],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('ocr failed on page 1')
+
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('ocr failed on page 1')
+})
+
 test('polls document list while there are pending documents', async () => {
   vi.useFakeTimers()
   mockedApi.get
@@ -397,6 +440,64 @@ test('polls document list while there are pending documents', async () => {
   await flushPromises()
 
   expect((wrapper.vm as any).documents[0].status).toBe('completed')
+
+  wrapper.unmount()
+})
+
+test('polling a failed document refresh keeps the latest failure summary aligned', async () => {
+  vi.useFakeTimers()
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'processing', metadata: {} })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({ status: 'processing', metadata: {} }),
+        document_kind: 'image',
+        ocr_required: true,
+        preview_excerpt: '',
+        preview_sections: [],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            status: 'failed',
+            metadata: { ocr_used: true, ocr_error: 'ocr failed after retry' },
+          }),
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({
+          status: 'failed',
+          metadata: { ocr_used: true, ocr_error: 'ocr failed after retry' },
+        }),
+        document_kind: 'image',
+        ocr_required: true,
+        preview_excerpt: '',
+        preview_sections: [],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+
+  await vi.advanceTimersByTimeAsync(2000)
+  await flushPromises()
+
+  expect((wrapper.vm as any).documents[0].status).toBe('failed')
+  expect((wrapper.vm as any).documentDetail.status).toBe('failed')
+  expect(wrapper.text()).toContain('ocr failed after retry')
 
   wrapper.unmount()
 })
