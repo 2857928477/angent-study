@@ -59,9 +59,6 @@ def ask_workspace_question(
         results=results,
         rerank_provider=rerank_provider,
     )
-    if not selected:
-        return _build_refusal(question=normalized_question, citations=[])
-
     citations = [
         _citation_payload(
             document=documents_by_id.get(result.document_id),
@@ -70,10 +67,12 @@ def ask_workspace_question(
         )
         for result in selected
     ]
+    if not selected:
+        return _build_refusal(question=normalized_question, citations=[])
     prompt = _build_grounded_prompt(question=normalized_question, evidence=selected)
     answer = chat_provider.complete(prompt).strip()
     if not answer or answer == "INSUFFICIENT_EVIDENCE":
-        return _build_refusal(question=normalized_question, citations=[])
+        return _build_refusal(question=normalized_question, citations=citations)
 
     return {
         "question": normalized_question,
@@ -138,8 +137,9 @@ def _select_evidence(*, question: str, results: list[SearchResult], rerank_provi
         return []
     window = results[:_EVIDENCE_LIMIT]
     ranking = rerank_provider.rerank(question, [item.text for item in window])
-    if ranking:
-        window = [window[index] for index in ranking if 0 <= index < len(window)]
+    if not _is_valid_ranking(ranking=ranking, candidate_count=len(window)):
+        ranking = list(range(len(window)))
+    window = [window[index] for index in ranking]
 
     selected: list[SearchResult] = []
     seen_texts: set[str] = set()
@@ -183,6 +183,12 @@ def _citation_payload(*, document: Document | None, result: SearchResult, base_d
         "section_index": location["section_index"],
         "metadata": result.metadata,
     }
+
+
+def _is_valid_ranking(*, ranking: list[int], candidate_count: int) -> bool:
+    if len(ranking) != candidate_count:
+        return False
+    return sorted(ranking) == list(range(candidate_count))
 
 
 def _build_refusal(*, question: str, citations: list[dict[str, Any]]) -> dict[str, Any]:

@@ -21,6 +21,11 @@ class StubRerankProvider:
         return list(range(len(candidates)))
 
 
+class BrokenRerankProvider:
+    def rerank(self, query: str, candidates: list[str]) -> list[int]:
+        return [99, -1]
+
+
 def _create_document(
     session: Session,
     *,
@@ -170,3 +175,79 @@ def test_ask_workspace_question_refuses_when_provider_returns_empty_text(engine)
 
     assert result["grounded"] is False
     assert result["reason"] == "insufficient_evidence"
+
+
+def test_ask_workspace_question_keeps_considered_citations_on_refusal(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("INSUFFICIENT_EVIDENCE"),
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "insufficient_evidence"
+    assert len(result["citations"]) == 1
+    assert result["citations"][0]["storage_path"] == "workspace_1/notes.md"
+
+
+def test_ask_workspace_question_falls_back_to_original_order_when_rerank_is_invalid(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("Retrieval practice strengthens long-term memory."),
+            rerank_provider=BrokenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert result["citations"][0]["chunk_id"] == f"doc-{document.id}-chunk-0"
