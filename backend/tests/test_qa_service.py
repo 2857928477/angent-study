@@ -360,7 +360,7 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engin
             first_document,
             long_text,
         )
-        second_text = long_text.replace("FINAL_SENTINEL", "SECOND_SENTINEL")
+        second_text = f"# Chapter 5\nRetrieval practice is useful for review. {long_tail} SECOND_SENTINEL"
         second_document = _create_document(
             session,
             workspace_id=1,
@@ -419,7 +419,7 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(eng
             first_document,
             long_text,
         )
-        second_text = long_text.replace("FINAL_SENTINEL", "SECOND_SENTINEL")
+        second_text = f"# Chapter 5\nRetrieval practice is useful for review. {long_tail} SECOND_SENTINEL"
         second_document = _create_document(
             session,
             workspace_id=1,
@@ -452,7 +452,7 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(eng
     assert result["grounded"] is True
     assert rerank_provider.candidate_batches
     assert len(rerank_provider.candidate_batches[0]) == 2
-    assert all("Retrieval practice is useful." in candidate for candidate in rerank_provider.candidate_batches[0])
+    assert all("Retrieval practice is useful" in candidate for candidate in rerank_provider.candidate_batches[0])
     assert all("FINAL_SENTINEL" not in candidate for candidate in rerank_provider.candidate_batches[0])
     assert all("SECOND_SENTINEL" not in candidate for candidate in rerank_provider.candidate_batches[0])
     assert all(candidate.endswith("...") for candidate in rerank_provider.candidate_batches[0])
@@ -515,3 +515,58 @@ def test_ask_workspace_question_deduplicates_matching_evidence_excerpts(engine):
     assert chat_provider.prompts
     assert "[1]" in chat_provider.prompts[0]
     assert "[2]" not in chat_provider.prompts[0]
+
+
+def test_ask_workspace_question_skips_rerank_when_duplicate_excerpts_leave_single_candidate(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    shared_tail = " ".join(f"shared-token-{index}" for index in range(250))
+    shared_text = f"# Chapter 4\nRetrieval practice is useful. {shared_tail}"
+    first_text = f"{shared_text} FIRST_SENTINEL"
+    second_text = f"{shared_text} SECOND_SENTINEL"
+
+    with Session(engine) as session:
+        first_document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text=first_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            first_document,
+            first_text,
+        )
+        second_document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="review.md",
+            text=second_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            second_document,
+            second_text,
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("Retrieval practice is useful."),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert len(result["citations"]) == 1

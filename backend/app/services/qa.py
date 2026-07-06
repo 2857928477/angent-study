@@ -139,16 +139,20 @@ def _retrieve_candidates(
 def _select_evidence(*, question: str, results: list[SearchResult], rerank_provider) -> list[SearchResult]:
     if not results:
         return []
-    window = results[:_EVIDENCE_LIMIT]
+    window = _dedupe_evidence_by_excerpt(results[:_EVIDENCE_LIMIT])
     if len(window) > 1:
         ranking = rerank_provider.rerank(question, [_evidence_excerpt(item.text) for item in window])
         if not _is_valid_ranking(ranking=ranking, candidate_count=len(window)):
             ranking = list(range(len(window)))
         window = [window[index] for index in ranking]
 
+    return window
+
+
+def _dedupe_evidence_by_excerpt(results: list[SearchResult]) -> list[SearchResult]:
     selected: list[SearchResult] = []
     seen_texts: set[str] = set()
-    for result in window:
+    for result in results:
         excerpt = _evidence_excerpt(result.text)
         if not excerpt or excerpt in seen_texts:
             continue
