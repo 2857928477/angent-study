@@ -116,3 +116,50 @@ def test_locate_document_excerpt_tool_without_data_dir_rejects_unvalidated_chunk
     assert result["matched"] is False
     assert result["excerpt"] == ""
     assert result["location"]["storage_path"] == ""
+
+
+def test_locate_document_excerpt_closes_built_runtime_services(tmp_path: Path, monkeypatch) -> None:
+    class FakeServices:
+        def __init__(self) -> None:
+            self.vector_index = object()
+            self.embedder = object()
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_services = FakeServices()
+
+    def fake_build_runtime_services(_settings):
+        return fake_services
+
+    def fake_locate_best_excerpt(**kwargs):
+        assert kwargs["vector_index"] is fake_services.vector_index
+        assert kwargs["embedder"] is fake_services.embedder
+        return {
+            "document_id": kwargs["document_id"],
+            "query": kwargs["query"],
+            "matched": False,
+            "excerpt": "",
+            "location": {
+                "storage_path": "",
+                "section_heading": "",
+                "section_index": None,
+            },
+        }
+
+    monkeypatch.setattr("backend.app.mcp_tools.build_runtime_services", fake_build_runtime_services)
+    monkeypatch.setattr("backend.app.mcp_tools.locate_best_excerpt", fake_locate_best_excerpt)
+
+    result = locate_document_excerpt(
+        {
+            "document_id": 11,
+            "workspace_id": 1,
+            "query": "retrieval",
+            "data_dir": str(tmp_path),
+        }
+    )
+
+    assert result["document_id"] == 11
+    assert result["matched"] is False
+    assert fake_services.closed is True

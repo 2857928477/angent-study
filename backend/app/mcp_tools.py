@@ -69,16 +69,19 @@ def locate_document_excerpt(arguments: dict) -> dict:
             )
 
     services = build_runtime_services(settings)
-    with Session(engine) as session:
-        return locate_best_excerpt(
-            session=session,
-            workspace_id=workspace_id,
-            document_id=document_id,
-            query=query,
-            vector_index=services.vector_index,
-            embedder=services.embedder,
-            base_dir=settings.data_dir,
-        )
+    try:
+        with Session(engine) as session:
+            return locate_best_excerpt(
+                session=session,
+                workspace_id=workspace_id,
+                document_id=document_id,
+                query=query,
+                vector_index=services.vector_index,
+                embedder=services.embedder,
+                base_dir=settings.data_dir,
+            )
+    finally:
+        services.close()
 
 
 def _scan_and_import_documents(*, root: Path, workspace_id: int, settings: Settings, engine, services) -> dict:
