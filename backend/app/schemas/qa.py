@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class QAAskRequest(BaseModel):
+    question: str = Field(min_length=1)
+    mode: Literal["semantic", "keyword", "hybrid"] = "hybrid"
+    document_id: int | None = None
+    tags: list[str] = Field(default_factory=list)
+    file_extension: str | None = None
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Question is required")
+        return value
+
+
+class QACitationResponse(BaseModel):
+    chunk_id: str
+    document_id: int
+    workspace_id: int
+    filename: str
+    storage_path: str
+    excerpt: str
+    score: float
+    section_heading: str
+    section_index: int
+    metadata: dict[str, Any]
+
+
+class QAAskResponse(BaseModel):
+    question: str
+    answer: str
+    grounded: bool
+    reason: str | None
+    citations: list[QACitationResponse]

@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from backend.app.api.auth import router as auth_router
 from backend.app.api.documents import router as documents_router
+from backend.app.api.qa import router as qa_router
 from backend.app.api.search import router as search_router
 from backend.app.api.workspaces import router as workspaces_router
 from backend.app.core.config import Settings
@@ -38,5 +39,6 @@ def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
     app.include_router(workspaces_router, prefix="/api", tags=["workspaces"])
     app.include_router(documents_router, prefix="/api", tags=["documents"])
+    app.include_router(qa_router, prefix="/api", tags=["qa"])
     app.include_router(search_router, prefix="/api", tags=["search"])
     return app
