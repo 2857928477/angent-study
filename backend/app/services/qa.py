@@ -39,6 +39,8 @@ def ask_workspace_question(
     normalized_question = question.strip()
     if not normalized_question:
         raise ValueError("Question is required")
+    if not _has_searchable_text(normalized_question):
+        raise ValueError("Question must include searchable text")
     if len(normalized_question) > _QUESTION_CHAR_LIMIT:
         raise ValueError(f"Question must be {_QUESTION_CHAR_LIMIT} characters or fewer")
 
@@ -168,6 +170,10 @@ def _filter_documents_for_question(
                 continue
         filtered[current_id] = document
     return filtered
+
+
+def _has_searchable_text(value: str) -> bool:
+    return any(character.isalnum() for character in value)
 
 
 def _select_evidence(*, question: str, results: list[SearchResult], rerank_provider) -> list[SearchResult]:

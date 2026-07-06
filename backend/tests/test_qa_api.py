@@ -75,6 +75,23 @@ def test_qa_ask_rejects_overlong_question(client):
     assert response.status_code == 422
 
 
+def test_qa_ask_rejects_question_without_searchable_text(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/qa/ask",
+        headers=headers,
+        json={"question": "???"},
+    )
+
+    assert response.status_code == 422
+
+
 def test_qa_ask_requires_authentication(client):
     response = client.post(
         "/api/workspaces/1/qa/ask",

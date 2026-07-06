@@ -276,6 +276,38 @@ def test_ask_workspace_question_rejects_overlong_question(engine):
             raise AssertionError("Expected overlong questions to be rejected")
 
 
+def test_ask_workspace_question_rejects_question_without_searchable_text(engine):
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        try:
+            ask_workspace_question(
+                session=session,
+                workspace_id=1,
+                question="???",
+                mode="hybrid",
+                document_id=None,
+                tags=None,
+                file_extension=None,
+                vector_index=vector_index,
+                embedder=ForbiddenEmbeddingProvider(),
+                chat_provider=ForbiddenChatProvider(),
+                rerank_provider=ForbiddenRerankProvider(),
+                base_dir=None,
+            )
+        except ValueError as exc:
+            assert str(exc) == "Question must include searchable text"
+        else:
+            raise AssertionError("Expected punctuation-only questions to be rejected")
+
+
 def test_ask_workspace_question_refuses_when_provider_returns_empty_text(engine):
     embedder = HashEmbeddingProvider(dimension=64)
     vector_index = InMemoryVectorIndex()

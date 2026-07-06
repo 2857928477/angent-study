@@ -17,8 +17,11 @@ class QAAskRequest(BaseModel):
     @field_validator("question")
     @classmethod
     def validate_question(cls, value: str) -> str:
-        if not value.strip():
+        stripped = value.strip()
+        if not stripped:
             raise ValueError("Question is required")
+        if not any(character.isalnum() for character in stripped):
+            raise ValueError("Question must include searchable text")
         return value
 
 
