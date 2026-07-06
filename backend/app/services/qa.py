@@ -140,7 +140,7 @@ def _select_evidence(*, question: str, results: list[SearchResult], rerank_provi
     if not results:
         return []
     window = results[:_EVIDENCE_LIMIT]
-    ranking = rerank_provider.rerank(question, [item.text for item in window])
+    ranking = rerank_provider.rerank(question, [_evidence_excerpt(item.text) for item in window])
     if not _is_valid_ranking(ranking=ranking, candidate_count=len(window)):
         ranking = list(range(len(window)))
     window = [window[index] for index in ranking]

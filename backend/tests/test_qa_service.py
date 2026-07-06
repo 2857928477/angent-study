@@ -31,6 +31,15 @@ class StubRerankProvider:
         return list(range(len(candidates)))
 
 
+class CapturingRerankProvider:
+    def __init__(self) -> None:
+        self.candidate_batches: list[list[str]] = []
+
+    def rerank(self, query: str, candidates: list[str]) -> list[int]:
+        self.candidate_batches.append(candidates)
+        return list(range(len(candidates)))
+
+
 class BrokenRerankProvider:
     def rerank(self, query: str, candidates: list[str]) -> list[int]:
         return [99, -1]
@@ -331,3 +340,47 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engin
     assert "FINAL_SENTINEL" not in chat_provider.prompts[0]
     assert "FINAL_SENTINEL" not in result["citations"][0]["excerpt"]
     assert result["citations"][0]["excerpt"].endswith("...")
+
+
+def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    rerank_provider = CapturingRerankProvider()
+    long_tail = " ".join(f"tail-token-{index}" for index in range(250))
+    long_text = f"# Chapter 4\nRetrieval practice is useful. {long_tail} FINAL_SENTINEL"
+
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text=long_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            long_text,
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("Retrieval practice is useful."),
+            rerank_provider=rerank_provider,
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert rerank_provider.candidate_batches
+    assert "Retrieval practice is useful." in rerank_provider.candidate_batches[0][0]
+    assert "FINAL_SENTINEL" not in rerank_provider.candidate_batches[0][0]
+    assert rerank_provider.candidate_batches[0][0].endswith("...")
