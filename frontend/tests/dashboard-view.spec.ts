@@ -6,14 +6,30 @@ import DashboardView from '../src/views/DashboardView.vue'
 import { api } from '../src/api'
 import { useSessionStore } from '../src/stores/session'
 
-vi.mock('../src/api', () => ({
-  api: {
+vi.mock('../src/api', () => {
+  const mockedApi = {
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
     delete: vi.fn(),
-  },
-}))
+  }
+
+  return {
+    api: mockedApi,
+    askWorkspaceQuestion: vi.fn(
+      async (workspaceId: number, payload: unknown, accessToken: string) => {
+        const requestPath = `/workspaces/${workspaceId}/qa/ask`
+        const requestConfig = {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+        const response = await mockedApi.post(requestPath, payload, requestConfig)
+        return response.data
+      },
+    ),
+  }
+})
 
 const mockedApi = vi.mocked(api, true)
 let pinia: ReturnType<typeof createPinia>
@@ -61,6 +77,35 @@ function createSearchItem(overrides: Partial<Record<string, unknown>> = {}) {
     storage_path: 'workspaces/1/documents/9/original/notes.md',
     section_heading: 'Chapter 4',
     section_index: 0,
+    ...overrides,
+  }
+}
+
+function createQACitation(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    chunk_id: '9:0',
+    document_id: 9,
+    workspace_id: 1,
+    filename: 'notes.md',
+    storage_path: 'workspaces/1/documents/9/original/notes.md',
+    excerpt: 'Retrieval practice strengthens long-term memory.',
+    score: 0.91,
+    section_heading: 'Chapter 4',
+    section_index: 0,
+    metadata: {
+      document_path: 'workspaces/1/documents/9/original/notes.md',
+    },
+    ...overrides,
+  }
+}
+
+function createQAResponse(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    question: 'What does the document say about retrieval practice?',
+    answer: 'Retrieval practice strengthens long-term memory.',
+    grounded: true,
+    reason: null,
+    citations: [createQACitation()],
     ...overrides,
   }
 }
@@ -1587,4 +1632,64 @@ test('searches current document when current document scope is enabled', async (
       }),
     }),
   )
+})
+
+test('asks a workspace question and renders the grounded answer with citations', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+  mockedApi.post.mockResolvedValueOnce({
+    data: createQAResponse(),
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What does the document say about retrieval practice?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/qa/ask',
+    {
+      question: 'What does the document say about retrieval practice?',
+      mode: 'hybrid',
+    },
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: 'Bearer token',
+      }),
+    }),
+  )
+  expect((wrapper.vm as any).qaResult.answer).toBe('Retrieval practice strengthens long-term memory.')
+  expect(wrapper.text()).toContain('Retrieval practice strengthens long-term memory.')
+  expect(wrapper.text()).toContain('notes.md')
+})
+
+test('does not send a QA request for a blank question', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = '   '
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect(mockedApi.post).not.toHaveBeenCalled()
+  expect((wrapper.vm as any).qaResult).toBeNull()
 })

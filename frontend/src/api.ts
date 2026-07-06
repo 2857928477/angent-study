@@ -58,3 +58,43 @@ export type SearchResultItem = {
   section_heading: string
   section_index: number
 }
+
+export type QACitation = {
+  chunk_id: string
+  document_id: number
+  workspace_id: number
+  filename: string
+  storage_path: string
+  excerpt: string
+  score: number
+  section_heading: string
+  section_index: number
+  metadata: Record<string, unknown>
+}
+
+export type QAAskRequest = {
+  question: string
+  mode?: 'hybrid' | 'semantic' | 'keyword'
+  document_id?: number
+}
+
+export type QAAskResponse = {
+  question: string
+  answer: string
+  grounded: boolean
+  reason: string | null
+  citations: QACitation[]
+}
+
+export async function askWorkspaceQuestion(
+  workspaceId: number,
+  payload: QAAskRequest,
+  accessToken: string,
+) {
+  const { data } = await api.post<QAAskResponse>(`/workspaces/${workspaceId}/qa/ask`, payload, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  })
+  return data
+}

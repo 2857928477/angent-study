@@ -133,6 +133,50 @@
         </p>
       </section>
 
+      <section class="qa-shell">
+        <div class="qa-shell__header">
+          <div>
+            <p class="eyebrow">Knowledge QA</p>
+            <h3>Grounded Answer</h3>
+          </div>
+          <div class="search-controls">
+            <el-input
+              v-model="qaQuestion"
+              placeholder="Ask one question against the active workspace"
+              clearable
+            />
+            <el-button type="primary" :loading="isAskingQuestion" @click="askDashboardQuestion">
+              Ask
+            </el-button>
+          </div>
+        </div>
+
+        <article v-if="qaResult" class="qa-result-card">
+          <p class="qa-result-status" :data-grounded="qaResult.grounded">
+            {{ qaResult.grounded ? 'Grounded answer' : 'Insufficient evidence' }}
+          </p>
+          <pre class="excerpt">{{ qaResult.answer }}</pre>
+          <div v-if="qaResult.citations.length" class="citation-list">
+            <article
+              v-for="citation in qaResult.citations"
+              :key="citation.chunk_id"
+              class="citation-card"
+            >
+              <strong>{{ citation.filename }}</strong>
+              <p class="search-location">
+                {{ citation.section_heading || 'Unsectioned excerpt' }}
+                <span>·</span>
+                {{ citation.storage_path }}
+              </p>
+              <pre class="excerpt">{{ citation.excerpt }}</pre>
+            </article>
+          </div>
+        </article>
+        <p v-else class="section-hint">
+          Ask one question to get a grounded answer from indexed documents.
+        </p>
+      </section>
+
       <section class="table-shell">
         <div v-if="isLoadingDocuments" class="loading-shell">
           <el-skeleton :rows="6" animated />
@@ -294,8 +338,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { UploadRequestOptions } from 'element-plus'
 import {
   api,
+  askWorkspaceQuestion as requestWorkspaceQuestion,
   type DocumentDetail,
   type DocumentSummary,
+  type QAAskResponse,
   type SearchResultItem,
   type UploadDocumentsResponse,
   type UploadSummary,
@@ -336,6 +382,10 @@ const statusPollTimer = ref<number | null>(null)
 const isPollingStatus = ref(false)
 const searchKeyword = ref('')
 const statusFilter = ref<'all' | 'pending' | 'processing' | 'completed' | 'failed'>('all')
+const qaQuestion = ref('')
+const isAskingQuestion = ref(false)
+const qaResult = ref<QAAskResponse | null>(null)
+const qaErrorMessage = ref('')
 
 function isDocumentProcessing(status: string | null | undefined) {
   return status === 'pending' || status === 'processing'
@@ -712,6 +762,36 @@ async function runKnowledgeSearch() {
   }
 }
 
+async function askDashboardQuestion() {
+  if (!selectedWorkspaceId.value) return
+
+  const question = qaQuestion.value.trim()
+  qaErrorMessage.value = ''
+  if (!question) {
+    qaResult.value = null
+    return
+  }
+
+  isAskingQuestion.value = true
+  try {
+    qaResult.value = await requestWorkspaceQuestion(
+      selectedWorkspaceId.value,
+      {
+        question,
+        mode: searchMode.value,
+      },
+      session.accessToken,
+    )
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(
+      error,
+      'Unable to ask the workspace question right now.',
+    )
+  } finally {
+    isAskingQuestion.value = false
+  }
+}
+
 async function saveTags() {
   if (!selectedWorkspaceId.value || !documentDetail.value) return
 
@@ -883,6 +963,7 @@ watch(isDetailOpen, (open) => {
 })
 
 defineExpose({
+  askDashboardQuestion,
   documents,
   documentDetail,
   documentExtensionFilter,
@@ -890,8 +971,12 @@ defineExpose({
   filteredDocuments,
   filenameDraft,
   isDetailOpen,
+  isAskingQuestion,
   lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
+  qaErrorMessage,
+  qaQuestion,
+  qaResult,
   uploadErrorMessage,
   knowledgeExtensionFilter,
   knowledgeQuery,
@@ -1016,6 +1101,7 @@ defineExpose({
 }
 
 .search-shell,
+.qa-shell,
 .table-shell {
   border-radius: 28px;
   padding: 24px;
@@ -1028,7 +1114,12 @@ defineExpose({
   margin-bottom: 20px;
 }
 
-.search-shell__header {
+.qa-shell {
+  margin-bottom: 20px;
+}
+
+.search-shell__header,
+.qa-shell__header {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -1036,12 +1127,15 @@ defineExpose({
 }
 
 .search-result-list,
+.citation-list,
 .document-list {
   display: grid;
   gap: 16px;
 }
 
 .search-result-card,
+.qa-result-card,
+.citation-card,
 .document-card {
   padding: 20px;
   border-radius: 22px;
@@ -1051,6 +1145,15 @@ defineExpose({
 
 .search-result-card {
   cursor: pointer;
+}
+
+.qa-result-status {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #0f766e;
 }
 
 .document-card {
