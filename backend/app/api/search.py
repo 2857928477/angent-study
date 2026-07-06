@@ -18,6 +18,7 @@ from backend.app.services.search_service import build_excerpt_location
 from backend.app.services.workspaces import get_workspace_for_owner
 
 router = APIRouter()
+_SEARCH_QUERY_CHAR_LIMIT = 500
 
 
 @router.get("/workspaces/{workspace_id}/search")
@@ -34,6 +35,11 @@ def search_workspace(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=422, detail="Search query is required")
+    if len(query) > _SEARCH_QUERY_CHAR_LIMIT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Search query must be {_SEARCH_QUERY_CHAR_LIMIT} characters or fewer",
+        )
     if not any(character.isalnum() for character in query):
         raise HTTPException(status_code=422, detail="Search query must include searchable text")
 

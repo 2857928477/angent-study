@@ -206,6 +206,24 @@ def test_search_rejects_blank_query_after_trimming(client):
     assert response.json()["detail"] == "Search query is required"
 
 
+def test_search_rejects_overlong_query(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+
+    response = client.get(
+        f"/api/workspaces/{workspace_id}/search",
+        headers=headers,
+        params={"q": "x" * 501},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Search query must be 500 characters or fewer"
+
+
 def test_search_rejects_query_without_searchable_text(client):
     login = client.post(
         "/api/auth/login",
