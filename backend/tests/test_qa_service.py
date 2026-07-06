@@ -40,6 +40,16 @@ class CapturingRerankProvider:
         return list(range(len(candidates)))
 
 
+class ForbiddenEmbeddingProvider:
+    def embed_text(self, text: str) -> list[float]:
+        raise AssertionError("invalid document filter should skip embedding")
+
+
+class ForbiddenChatProvider:
+    def complete(self, prompt: str) -> str:
+        raise AssertionError("invalid document filter should skip chat")
+
+
 class ForbiddenRerankProvider:
     def rerank(self, query: str, candidates: list[str]) -> list[int]:
         raise AssertionError("single evidence candidate should not call rerank")
@@ -162,6 +172,37 @@ def test_ask_workspace_question_refuses_when_no_evidence_is_found(engine):
     assert result["reason"] == "insufficient_evidence"
     assert result["citations"] == []
     assert "evidence" in result["answer"].lower()
+
+
+def test_ask_workspace_question_refuses_unknown_document_without_retrieval_or_model_calls(engine):
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        foreign_document = _create_document(
+            session,
+            workspace_id=2,
+            owner_user_id=2,
+            filename="foreign.md",
+            text="# Other workspace\nPrivate retrieval notes.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=foreign_document.id,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=ForbiddenEmbeddingProvider(),
+            chat_provider=ForbiddenChatProvider(),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "insufficient_evidence"
+    assert result["citations"] == []
 
 
 def test_ask_workspace_question_rejects_overlong_question(engine):

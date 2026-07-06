@@ -44,6 +44,9 @@ def ask_workspace_question(
 
     documents = list_documents(session, workspace_id=workspace_id)
     documents_by_id = {document.id: document for document in documents}
+    if document_id is not None and document_id not in documents_by_id:
+        return _build_refusal(question=normalized_question, citations=[])
+
     results = _retrieve_candidates(
         workspace_id=workspace_id,
         question=normalized_question,
