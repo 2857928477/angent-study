@@ -258,7 +258,12 @@
         <section class="detail-section">
           <h3>章节定位</h3>
           <div v-if="documentDetail.preview_sections.length" class="section-list">
-            <span v-for="section in documentDetail.preview_sections" :key="section" class="section-chip">
+            <span
+              v-for="section in documentDetail.preview_sections"
+              :key="section"
+              class="section-chip"
+              :class="{ 'section-chip--active': activePreviewSection === section }"
+            >
               {{ section }}
             </span>
           </div>
@@ -385,6 +390,17 @@ const filteredDocuments = computed(() => {
 })
 
 const ocrErrorMessage = computed(() => getDocumentFailureMessage(documentDetail.value))
+
+const activePreviewSection = computed(() => {
+  if (!documentDetail.value || documentDetail.value.status !== 'completed') {
+    return ''
+  }
+  const activeSectionHeading = activeSearchResult.value?.section_heading?.trim() ?? ''
+  if (!activeSectionHeading) {
+    return ''
+  }
+  return documentDetail.value.preview_sections.find((section) => section === activeSectionHeading) ?? ''
+})
 
 function authHeader() {
   return { Authorization: `Bearer ${session.accessToken}` }
@@ -1199,6 +1215,12 @@ defineExpose({
   color: #1d4ed8;
   font-size: 13px;
   font-weight: 600;
+}
+
+.section-chip--active {
+  background: #0f766e;
+  color: #ecfeff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
 .excerpt {

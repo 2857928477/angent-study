@@ -1250,6 +1250,111 @@ test('shows source context in document detail after opening a search result', as
   expect(wrapper.text()).toContain('workspaces/1/documents/9/original/notes.md')
 })
 
+test('highlights the matched preview section when opening a search result', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary(),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 3', 'Chapter 4'],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await wrapper.find('.search-result-card').trigger('click')
+  await flushPromises()
+
+  const highlightedSection = wrapper.find('.section-chip--active')
+  expect(highlightedSection.exists()).toBe(true)
+  expect(highlightedSection.text()).toBe('Chapter 4')
+})
+
+test('clears the matched preview section highlight when the active source becomes stale', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary({ status: 'completed' })],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createSearchItem()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({ status: 'completed' }),
+        document_kind: 'text',
+        ocr_required: false,
+        preview_excerpt: '# Chapter 4\nRetrieval practice is a strong study method.',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          createDocumentSummary({
+            status: 'failed',
+            metadata: { ocr_used: true, ocr_error: 'ocr failed after refresh' },
+          }),
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...createDocumentSummary({
+          status: 'failed',
+          metadata: { ocr_used: true, ocr_error: 'ocr failed after refresh' },
+        }),
+        document_kind: 'image',
+        ocr_required: true,
+        preview_excerpt: '',
+        preview_sections: ['Chapter 4'],
+      },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).knowledgeQuery = 'retrieval'
+  await (wrapper.vm as any).runKnowledgeSearch()
+  await flushPromises()
+  await wrapper.find('.search-result-card').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.find('.section-chip--active').exists()).toBe(true)
+
+  await (wrapper.vm as any).refreshDocuments()
+  await flushPromises()
+
+  expect((wrapper.vm as any).documentDetail.status).toBe('failed')
+  expect((wrapper.vm as any).activeSearchResult).toBeNull()
+  expect(wrapper.find('.section-chip--active').exists()).toBe(false)
+})
+
 test('clears active source context when a new search returns no results', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
