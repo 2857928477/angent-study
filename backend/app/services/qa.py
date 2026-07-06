@@ -149,10 +149,10 @@ def _select_evidence(*, question: str, results: list[SearchResult], rerank_provi
     selected: list[SearchResult] = []
     seen_texts: set[str] = set()
     for result in window:
-        normalized = " ".join(result.text.split())
-        if not normalized or normalized in seen_texts:
+        excerpt = _evidence_excerpt(result.text)
+        if not excerpt or excerpt in seen_texts:
             continue
-        seen_texts.add(normalized)
+        seen_texts.add(excerpt)
         selected.append(result)
     return selected
 
