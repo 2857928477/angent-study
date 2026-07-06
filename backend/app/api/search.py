@@ -29,6 +29,8 @@ def search_workspace(
     query = q.strip()
     if not query:
         raise HTTPException(status_code=422, detail="Search query is required")
+    if not any(character.isalnum() for character in query):
+        raise HTTPException(status_code=422, detail="Search query must include searchable text")
 
     with Session(request.app.state.engine) as session:
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
