@@ -18,6 +18,7 @@ _REFUSAL_ANSWER = "No sufficient evidence to answer this question."
 _SEARCH_LIMIT = 20
 _EVIDENCE_LIMIT = 5
 _EVIDENCE_EXCERPT_CHAR_LIMIT = 800
+_QUESTION_CHAR_LIMIT = 500
 
 
 def ask_workspace_question(
@@ -38,6 +39,8 @@ def ask_workspace_question(
     normalized_question = question.strip()
     if not normalized_question:
         raise ValueError("Question is required")
+    if len(normalized_question) > _QUESTION_CHAR_LIMIT:
+        raise ValueError(f"Question must be {_QUESTION_CHAR_LIMIT} characters or fewer")
 
     documents = list_documents(session, workspace_id=workspace_id)
     documents_by_id = {document.id: document for document in documents}

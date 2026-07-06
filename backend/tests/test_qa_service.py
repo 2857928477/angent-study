@@ -150,6 +150,31 @@ def test_ask_workspace_question_refuses_when_no_evidence_is_found(engine):
     assert "evidence" in result["answer"].lower()
 
 
+def test_ask_workspace_question_rejects_overlong_question(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        try:
+            ask_workspace_question(
+                session=session,
+                workspace_id=1,
+                question="x" * 501,
+                mode="hybrid",
+                document_id=None,
+                tags=None,
+                file_extension=None,
+                vector_index=vector_index,
+                embedder=embedder,
+                chat_provider=StubChatProvider("This should not be used."),
+                rerank_provider=StubRerankProvider(),
+                base_dir=None,
+            )
+        except ValueError as exc:
+            assert str(exc) == "Question must be 500 characters or fewer"
+        else:
+            raise AssertionError("Expected overlong questions to be rejected")
+
+
 def test_ask_workspace_question_refuses_when_provider_returns_empty_text(engine):
     embedder = HashEmbeddingProvider(dimension=64)
     vector_index = InMemoryVectorIndex()
