@@ -40,6 +40,11 @@ class CapturingRerankProvider:
         return list(range(len(candidates)))
 
 
+class ForbiddenRerankProvider:
+    def rerank(self, query: str, candidates: list[str]) -> list[int]:
+        raise AssertionError("single evidence candidate should not call rerank")
+
+
 class BrokenRerankProvider:
     def rerank(self, query: str, candidates: list[str]) -> list[int]:
         return [99, -1]
@@ -297,6 +302,43 @@ def test_ask_workspace_question_falls_back_to_original_order_when_rerank_is_inva
     assert result["citations"][0]["chunk_id"] == f"doc-{document.id}-chunk-0"
 
 
+def test_ask_workspace_question_skips_rerank_for_single_evidence_candidate(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does the document say about retrieval practice?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=StubChatProvider("Retrieval practice strengthens long-term memory."),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert result["citations"][0]["chunk_id"] == f"doc-{document.id}-chunk-0"
+
+
 def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engine):
     embedder = HashEmbeddingProvider(dimension=64)
     vector_index = InMemoryVectorIndex()
@@ -305,7 +347,7 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engin
     long_text = f"# Chapter 4\nRetrieval practice is useful. {long_tail} FINAL_SENTINEL"
 
     with Session(engine) as session:
-        document = _create_document(
+        first_document = _create_document(
             session,
             workspace_id=1,
             owner_user_id=1,
@@ -315,8 +357,22 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_chat_provider(engin
         _index_document(
             vector_index,
             embedder,
-            document,
+            first_document,
             long_text,
+        )
+        second_text = long_text.replace("FINAL_SENTINEL", "SECOND_SENTINEL")
+        second_document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="review.md",
+            text=second_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            second_document,
+            second_text,
         )
 
         result = ask_workspace_question(
@@ -350,7 +406,7 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(eng
     long_text = f"# Chapter 4\nRetrieval practice is useful. {long_tail} FINAL_SENTINEL"
 
     with Session(engine) as session:
-        document = _create_document(
+        first_document = _create_document(
             session,
             workspace_id=1,
             owner_user_id=1,
@@ -360,8 +416,22 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(eng
         _index_document(
             vector_index,
             embedder,
-            document,
+            first_document,
             long_text,
+        )
+        second_text = long_text.replace("FINAL_SENTINEL", "SECOND_SENTINEL")
+        second_document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="review.md",
+            text=second_text,
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            second_document,
+            second_text,
         )
 
         result = ask_workspace_question(
@@ -381,6 +451,8 @@ def test_ask_workspace_question_limits_evidence_text_sent_to_rerank_provider(eng
 
     assert result["grounded"] is True
     assert rerank_provider.candidate_batches
-    assert "Retrieval practice is useful." in rerank_provider.candidate_batches[0][0]
-    assert "FINAL_SENTINEL" not in rerank_provider.candidate_batches[0][0]
-    assert rerank_provider.candidate_batches[0][0].endswith("...")
+    assert len(rerank_provider.candidate_batches[0]) == 2
+    assert all("Retrieval practice is useful." in candidate for candidate in rerank_provider.candidate_batches[0])
+    assert all("FINAL_SENTINEL" not in candidate for candidate in rerank_provider.candidate_batches[0])
+    assert all("SECOND_SENTINEL" not in candidate for candidate in rerank_provider.candidate_batches[0])
+    assert all(candidate.endswith("...") for candidate in rerank_provider.candidate_batches[0])
