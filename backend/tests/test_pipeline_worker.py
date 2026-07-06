@@ -309,6 +309,58 @@ def test_process_document_job_claims_pending_document_before_running_pipeline(tm
     assert refreshed.status == DocumentStatus.completed
 
 
+def test_process_document_job_marks_processing_document_failed_when_pipeline_raises(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 9\nStale extracted text should be removed",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document.extra_metadata = {
+            **document.extra_metadata,
+            "extracted_text": "old text",
+            "ocr_used": True,
+            "ocr_error": None,
+        }
+        session.add(document)
+        session.commit()
+        document_id = document.id
+        stored_path = settings.data_dir / document.storage_path
+
+    class ExplodingPipeline:
+        def process_document(self, session: Session, *, document_id: int, base_dir: Path):
+            claimed = session.get(Document, document_id)
+            assert claimed is not None
+            assert claimed.status == DocumentStatus.processing
+            raise RuntimeError("embedding backend offline")
+
+    with Session(engine) as session:
+        result = process_document_job(
+            session,
+            pipeline=ExplodingPipeline(),
+            document_id=document_id,
+            base_dir=settings.data_dir,
+        )
+        refreshed = session.get(Document, document_id)
+
+    assert result is None
+    assert refreshed is not None
+    assert refreshed.status == DocumentStatus.failed
+    assert refreshed.extra_metadata["ocr_error"] == "embedding backend offline"
+    assert refreshed.extra_metadata["ocr_used"] is False
+    assert "extracted_text" not in refreshed.extra_metadata
+    assert stored_path.exists()
+
+
 def test_document_processing_pipeline_uses_ocr_for_image_documents(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path)
     engine = build_engine(settings)
@@ -580,6 +632,54 @@ def test_run_document_job_processes_pending_document_with_fresh_session(tmp_path
 
     assert refreshed.status == DocumentStatus.completed
     assert refreshed.extra_metadata["extracted_text"].startswith("Chapter 3")
+
+
+def test_run_document_job_marks_processing_document_failed_when_pipeline_raises(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+    services = build_runtime_services(settings)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+        document = create_document_record(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.txt",
+            content=b"Chapter 10\nFresh session fallback",
+            base_dir=settings.data_dir,
+            mime_type="text/plain",
+        )
+        document_id = document.id
+
+    def raise_after_claim(self, session: Session, *, document_id: int, base_dir: Path):
+        claimed = session.get(Document, document_id)
+        assert claimed is not None
+        assert claimed.status == DocumentStatus.processing
+        raise RuntimeError("vector index unavailable")
+
+    monkeypatch.setattr(DocumentProcessingPipeline, "process_document", raise_after_claim)
+
+    result = run_document_job(
+        engine,
+        services=services,
+        document_id=document_id,
+        base_dir=settings.data_dir,
+    )
+
+    with Session(engine) as session:
+        refreshed = session.get(Document, document_id)
+
+    assert result is None
+    assert refreshed is not None
+    assert refreshed.status == DocumentStatus.failed
+    assert refreshed.extra_metadata["ocr_error"] == "vector index unavailable"
+    assert refreshed.extra_metadata["ocr_used"] is False
+    assert "extracted_text" not in refreshed.extra_metadata
 
 
 @pytest.mark.parametrize(
