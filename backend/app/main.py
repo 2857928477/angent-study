@@ -9,6 +9,7 @@ from backend.app.api.conversations import router as conversations_router
 from backend.app.api.documents import router as documents_router
 from backend.app.api.qa import router as qa_router
 from backend.app.api.search import router as search_router
+from backend.app.api.summary import router as summary_router
 from backend.app.api.workspaces import router as workspaces_router
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
@@ -43,4 +44,5 @@ def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     app.include_router(documents_router, prefix="/api", tags=["documents"])
     app.include_router(qa_router, prefix="/api", tags=["qa"])
     app.include_router(search_router, prefix="/api", tags=["search"])
+    app.include_router(summary_router, prefix="/api", tags=["summary"])
     return app
