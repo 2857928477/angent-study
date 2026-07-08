@@ -11,6 +11,7 @@ class QAAskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=QA_QUESTION_MAX_LENGTH)
     mode: Literal["semantic", "keyword", "hybrid"] = "hybrid"
     document_id: int | None = None
+    conversation_id: int | None = None
     tags: list[str] = Field(default_factory=list)
     file_extension: str | None = None
 
@@ -44,3 +45,4 @@ class QAAskResponse(BaseModel):
     grounded: bool
     reason: str | None
     citations: list[QACitationResponse]
+    conversation_id: int | None = None
