@@ -72,15 +72,46 @@ export type QACitation = {
   metadata: Record<string, unknown>
 }
 
+export type ConversationTurn = {
+  id: number
+  question: string
+  answer: string
+  grounded: boolean
+  reason: string | null
+  citations: Record<string, unknown>[]
+  created_at: string
+}
+
+export type ConversationResponse = {
+  id: number
+  workspace_id: number
+  owner_user_id: number
+  title: string
+  created_at: string
+  updated_at: string
+  turns: ConversationTurn[]
+}
+
 export type QAAskRequest = {
   question: string
   mode?: 'hybrid' | 'semantic' | 'keyword'
   document_id?: number
+  conversation_id?: number
 }
 
 export type QAAskResponse = {
   question: string
   answer: string
+  grounded: boolean
+  reason: string | null
+  citations: QACitation[]
+  conversation_id: number | null
+}
+
+export type DocumentSummaryResponse = {
+  document_id: number
+  summary: string
+  key_points: string[]
   grounded: boolean
   reason: string | null
   citations: QACitation[]
@@ -96,5 +127,35 @@ export async function askWorkspaceQuestion(
       Authorization: `Bearer ${accessToken}`,
     },
   })
+  return data
+}
+
+export async function createConversation(workspaceId: number, accessToken: string) {
+  const { data } = await api.post<ConversationResponse>(
+    `/workspaces/${workspaceId}/conversations`,
+    {},
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  )
+  return data
+}
+
+export async function summarizeDocument(
+  workspaceId: number,
+  documentId: number,
+  accessToken: string,
+) {
+  const { data } = await api.post<DocumentSummaryResponse>(
+    `/workspaces/${workspaceId}/documents/${documentId}/summary`,
+    undefined,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  )
   return data
 }

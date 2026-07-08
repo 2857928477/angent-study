@@ -28,6 +28,30 @@ vi.mock('../src/api', () => {
         return response.data
       },
     ),
+    createConversation: vi.fn(async (workspaceId: number, accessToken: string) => {
+      const response = await mockedApi.post(
+        `/workspaces/${workspaceId}/conversations`,
+        {},
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      )
+      return response.data
+    }),
+    summarizeDocument: vi.fn(async (workspaceId: number, documentId: number, accessToken: string) => {
+      const response = await mockedApi.post(
+        `/workspaces/${workspaceId}/documents/${documentId}/summary`,
+        undefined,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      )
+      return response.data
+    }),
   }
 })
 
@@ -103,6 +127,32 @@ function createQAResponse(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     question: 'What does the document say about retrieval practice?',
     answer: 'Retrieval practice strengthens long-term memory.',
+    grounded: true,
+    reason: null,
+    citations: [createQACitation()],
+    conversation_id: 33,
+    ...overrides,
+  }
+}
+
+function createConversationResponse(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: 33,
+    workspace_id: 1,
+    owner_user_id: 1,
+    title: 'Learning conversation',
+    created_at: '2026-07-01T00:00:00Z',
+    updated_at: '2026-07-01T00:00:00Z',
+    turns: [],
+    ...overrides,
+  }
+}
+
+function createDocumentSummaryResponse(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    document_id: 9,
+    summary: 'Retrieval practice helps learners remember material by recalling it.',
+    key_points: ['Retrieval practice strengthens memory.'],
     grounded: true,
     reason: null,
     citations: [createQACitation()],
@@ -1644,9 +1694,13 @@ test('asks a workspace question and renders the grounded answer with citations',
         items: [createDocumentSummary()],
       },
     })
-  mockedApi.post.mockResolvedValueOnce({
-    data: createQAResponse(),
-  })
+  mockedApi.post
+    .mockResolvedValueOnce({
+      data: createConversationResponse(),
+    })
+    .mockResolvedValueOnce({
+      data: createQAResponse(),
+    })
 
   const wrapper = mountDashboard()
   await flushPromises()
@@ -1660,6 +1714,7 @@ test('asks a workspace question and renders the grounded answer with citations',
     {
       question: 'What does the document say about retrieval practice?',
       mode: 'hybrid',
+      conversation_id: 33,
     },
     expect.objectContaining({
       headers: expect.objectContaining({
@@ -1667,9 +1722,55 @@ test('asks a workspace question and renders the grounded answer with citations',
       }),
     }),
   )
+  expect((wrapper.vm as any).activeConversationId).toBe(33)
   expect((wrapper.vm as any).qaResult.answer).toBe('Retrieval practice strengthens long-term memory.')
   expect(wrapper.text()).toContain('Retrieval practice strengthens long-term memory.')
   expect(wrapper.text()).toContain('notes.md')
+})
+
+test('reuses the active conversation for follow-up questions', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+  mockedApi.post.mockImplementation(async (url: string, payload?: unknown) => {
+    if (url === '/workspaces/1/conversations') {
+      return { data: createConversationResponse() }
+    }
+    if (url === '/workspaces/1/qa/ask') {
+      return { data: createQAResponse({ question: (payload as any).question }) }
+    }
+    throw new Error(`Unexpected POST ${url}`)
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  ;(wrapper.vm as any).qaQuestion = 'What is retrieval practice?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  ;(wrapper.vm as any).qaQuestion = 'How should I review with it?'
+  await (wrapper.vm as any).askDashboardQuestion()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/conversations',
+    {},
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/qa/ask',
+    expect.objectContaining({
+      question: 'How should I review with it?',
+      conversation_id: 33,
+    }),
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).activeConversationId).toBe(33)
 })
 
 test('does not send a QA request for a blank question', async () => {
@@ -1704,13 +1805,17 @@ test('renders refusal answers and preserves citations returned by the backend', 
         items: [createDocumentSummary()],
       },
     })
-  mockedApi.post.mockResolvedValueOnce({
-    data: createQAResponse({
-      answer: 'The available evidence is not sufficient to answer this question.',
-      grounded: false,
-      reason: 'insufficient_evidence',
-    }),
-  })
+  mockedApi.post
+    .mockResolvedValueOnce({
+      data: createConversationResponse(),
+    })
+    .mockResolvedValueOnce({
+      data: createQAResponse({
+        answer: 'The available evidence is not sufficient to answer this question.',
+        grounded: false,
+        reason: 'insufficient_evidence',
+      }),
+    })
 
   const wrapper = mountDashboard()
   await flushPromises()
@@ -1745,9 +1850,13 @@ test('sends document_id when current-document QA scope is enabled', async () => 
         preview_sections: ['Chapter 4'],
       },
     })
-  mockedApi.post.mockResolvedValueOnce({
-    data: createQAResponse(),
-  })
+  mockedApi.post
+    .mockResolvedValueOnce({
+      data: createConversationResponse(),
+    })
+    .mockResolvedValueOnce({
+      data: createQAResponse(),
+    })
 
   const wrapper = mountDashboard()
   await flushPromises()
@@ -1765,6 +1874,7 @@ test('sends document_id when current-document QA scope is enabled', async () => 
     {
       question: 'What does the current document say about retrieval practice?',
       mode: 'hybrid',
+      conversation_id: 33,
       document_id: 9,
     },
     expect.any(Object),
@@ -1790,9 +1900,13 @@ test('opens the cited document through the existing detail flow', async () => {
         preview_sections: ['Chapter 4'],
       },
     })
-  mockedApi.post.mockResolvedValueOnce({
-    data: createQAResponse(),
-  })
+  mockedApi.post
+    .mockResolvedValueOnce({
+      data: createConversationResponse(),
+    })
+    .mockResolvedValueOnce({
+      data: createQAResponse(),
+    })
 
   const wrapper = mountDashboard()
   await flushPromises()
@@ -1808,6 +1922,52 @@ test('opens the cited document through the existing detail flow', async () => {
   expect((wrapper.vm as any).activeSearchResult.section_heading).toBe('Chapter 4')
 })
 
+test('summarizes the current document and opens summary citations', async () => {
+  const documentDetail = {
+    ...createDocumentSummary(),
+    document_kind: 'text',
+    ocr_required: false,
+    preview_excerpt: 'Preview text',
+    preview_sections: ['Chapter 4'],
+  }
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [createDocumentSummary()],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: documentDetail,
+    })
+    .mockResolvedValueOnce({
+      data: documentDetail,
+    })
+  mockedApi.post.mockResolvedValueOnce({ data: createDocumentSummaryResponse() })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  await (wrapper.vm as any).openDocumentDetail(9)
+  await flushPromises()
+  await (wrapper.vm as any).summarizeCurrentDocument()
+  await flushPromises()
+  await (wrapper.vm as any).openSummaryCitation(createQACitation())
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces/1/documents/9/summary',
+    undefined,
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).documentSummaryResult.summary).toContain('Retrieval practice helps')
+  expect(wrapper.text()).toContain('Retrieval practice helps learners remember')
+  expect((wrapper.vm as any).documentDetail.filename).toBe('notes.md')
+  expect((wrapper.vm as any).activeSearchResult.section_heading).toBe('Chapter 4')
+})
+
 test('shows the latest QA request error when the ask request fails', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -1818,13 +1978,17 @@ test('shows the latest QA request error when the ask request fails', async () =>
         items: [createDocumentSummary()],
       },
     })
-  mockedApi.post.mockRejectedValueOnce({
-    response: {
-      data: {
-        detail: 'QA backend unavailable',
+  mockedApi.post
+    .mockResolvedValueOnce({
+      data: createConversationResponse(),
+    })
+    .mockRejectedValueOnce({
+      response: {
+        data: {
+          detail: 'QA backend unavailable',
+        },
       },
-    },
-  })
+    })
 
   const wrapper = mountDashboard()
   await flushPromises()
@@ -1868,6 +2032,9 @@ test('clears QA state after switching workspace', async () => {
   ;(wrapper.vm as any).qaResult = createQAResponse()
   ;(wrapper.vm as any).qaErrorMessage = 'Old QA error'
   ;(wrapper.vm as any).limitQaToCurrentDocument = true
+  ;(wrapper.vm as any).activeConversationId = 33
+  ;(wrapper.vm as any).documentSummaryResult = createDocumentSummaryResponse()
+  ;(wrapper.vm as any).summaryErrorMessage = 'Old summary error'
 
   const workspaceSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
   workspaceSelect.vm.$emit('update:modelValue', 2)
@@ -1878,6 +2045,9 @@ test('clears QA state after switching workspace', async () => {
   expect((wrapper.vm as any).qaResult).toBeNull()
   expect((wrapper.vm as any).qaErrorMessage).toBe('')
   expect((wrapper.vm as any).limitQaToCurrentDocument).toBe(false)
+  expect((wrapper.vm as any).activeConversationId).toBeNull()
+  expect((wrapper.vm as any).documentSummaryResult).toBeNull()
+  expect((wrapper.vm as any).summaryErrorMessage).toBe('')
 })
 
 test('turns off current-document QA scope when the detail drawer closes', async () => {

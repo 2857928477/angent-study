@@ -147,6 +147,9 @@
             >
               Current document
             </el-button>
+            <el-button plain :disabled="isAskingQuestion" @click="startNewConversation">
+              New conversation
+            </el-button>
             <el-input
               v-model="qaQuestion"
               placeholder="Ask one question against the active workspace"
@@ -162,6 +165,9 @@
         <article v-if="qaResult" class="qa-result-card">
           <p class="qa-result-status" :data-grounded="qaResult.grounded">
             {{ qaResult.grounded ? 'Grounded answer' : 'Insufficient evidence' }}
+          </p>
+          <p v-if="activeConversationId" class="section-hint">
+            Conversation #{{ activeConversationId }}
           </p>
           <pre class="excerpt">{{ qaResult.answer }}</pre>
           <div v-if="qaResult.citations.length" class="citation-list">
@@ -291,6 +297,35 @@
           <pre class="excerpt">{{ documentDetail.preview_excerpt || '暂无可预览内容。' }}</pre>
         </section>
 
+        <p v-if="summaryErrorMessage" class="panel-hint error-hint">{{ summaryErrorMessage }}</p>
+        <section v-if="documentSummaryResult" class="detail-section summary-result">
+          <h3>Document Summary</h3>
+          <p class="qa-result-status" :data-grounded="documentSummaryResult.grounded">
+            {{ documentSummaryResult.grounded ? 'Grounded summary' : 'Insufficient evidence' }}
+          </p>
+          <pre class="excerpt">{{ documentSummaryResult.summary }}</pre>
+          <ul v-if="documentSummaryResult.key_points.length" class="summary-points">
+            <li v-for="point in documentSummaryResult.key_points" :key="point">{{ point }}</li>
+          </ul>
+          <div v-if="documentSummaryResult.citations.length" class="citation-list">
+            <button
+              v-for="citation in documentSummaryResult.citations"
+              :key="citation.chunk_id"
+              class="citation-card"
+              type="button"
+              @click="openSummaryCitation(citation)"
+            >
+              <strong>{{ citation.filename }}</strong>
+              <p class="search-location">
+                {{ citation.section_heading || 'Unsectioned excerpt' }}
+                <span>路</span>
+                {{ citation.storage_path }}
+              </p>
+              <pre class="excerpt">{{ citation.excerpt }}</pre>
+            </button>
+          </div>
+        </section>
+
         <section v-if="activeSearchResult" class="detail-section">
           <h3>命中来源</h3>
           <p class="section-hint">
@@ -332,6 +367,14 @@
           <el-button type="warning" plain :loading="isReindexingDocument" @click="reindexDocument">
             重建索引
           </el-button>
+          <el-button
+            plain
+            :disabled="!documentDetail || documentDetail.status !== 'completed'"
+            :loading="isSummarizingDocument"
+            @click="summarizeCurrentDocument"
+          >
+            Summary
+          </el-button>
           <el-button type="danger" plain :loading="isDeletingDocument" @click="deleteDocument">
             删除文档
           </el-button>
@@ -349,7 +392,10 @@ import type { UploadRequestOptions } from 'element-plus'
 import {
   api,
   askWorkspaceQuestion as requestWorkspaceQuestion,
+  createConversation,
+  summarizeDocument,
   type DocumentDetail,
+  type DocumentSummaryResponse,
   type DocumentSummary,
   type QACitation,
   type QAAskResponse,
@@ -398,6 +444,10 @@ const isAskingQuestion = ref(false)
 const qaResult = ref<QAAskResponse | null>(null)
 const qaErrorMessage = ref('')
 const limitQaToCurrentDocument = ref(false)
+const activeConversationId = ref<number | null>(null)
+const documentSummaryResult = ref<DocumentSummaryResponse | null>(null)
+const isSummarizingDocument = ref(false)
+const summaryErrorMessage = ref('')
 
 function isDocumentProcessing(status: string | null | undefined) {
   return status === 'pending' || status === 'processing'
@@ -657,11 +707,16 @@ async function loadDocumentDetail(
 
   isLoadingDetail.value = true
   try {
+    const previousDocumentId = documentDetail.value?.id ?? null
     const { data } = await api.get(
       `/workspaces/${selectedWorkspaceId.value}/documents/${documentId}`,
       { headers: authHeader() },
     )
     documentDetail.value = data
+    if (previousDocumentId !== data.id) {
+      documentSummaryResult.value = null
+      summaryErrorMessage.value = ''
+    }
     syncSearchResultMetadata(data)
     filenameDraft.value = data.filename
     tagDraft.value = data.tags.join(', ')
@@ -747,6 +802,9 @@ function clearQaState({ clearQuestion = true }: { clearQuestion?: boolean } = {}
   qaResult.value = null
   qaErrorMessage.value = ''
   limitQaToCurrentDocument.value = false
+  activeConversationId.value = null
+  documentSummaryResult.value = null
+  summaryErrorMessage.value = ''
 }
 
 function toggleKnowledgeSearchScope() {
@@ -775,6 +833,11 @@ function toggleQaScope() {
 }
 
 async function openQaCitation(citation: QACitation) {
+  activeSearchResult.value = buildQaCitationResult(citation)
+  await loadDocumentDetail(citation.document_id, { open: true })
+}
+
+async function openSummaryCitation(citation: QACitation) {
   activeSearchResult.value = buildQaCitationResult(citation)
   await loadDocumentDetail(citation.document_id, { open: true })
 }
@@ -821,17 +884,21 @@ async function askDashboardQuestion() {
 
   isAskingQuestion.value = true
   try {
+    const conversationId = await ensureActiveConversation()
+    if (!conversationId) return
     qaResult.value = await requestWorkspaceQuestion(
       selectedWorkspaceId.value,
       {
         question,
         mode: searchMode.value,
+        conversation_id: conversationId,
         ...(limitQaToCurrentDocument.value && documentDetail.value
           ? { document_id: documentDetail.value.id }
           : {}),
       },
       session.accessToken,
     )
+    activeConversationId.value = qaResult.value.conversation_id ?? conversationId
   } catch (error) {
     qaErrorMessage.value = extractErrorMessage(
       error,
@@ -839,6 +906,42 @@ async function askDashboardQuestion() {
     )
   } finally {
     isAskingQuestion.value = false
+  }
+}
+
+async function ensureActiveConversation() {
+  if (!selectedWorkspaceId.value) return null
+  if (activeConversationId.value) return activeConversationId.value
+  const conversation = await createConversation(selectedWorkspaceId.value, session.accessToken)
+  activeConversationId.value = conversation.id
+  return conversation.id
+}
+
+function startNewConversation() {
+  activeConversationId.value = null
+  qaResult.value = null
+  qaErrorMessage.value = ''
+  qaQuestion.value = ''
+}
+
+async function summarizeCurrentDocument() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+  summaryErrorMessage.value = ''
+  documentSummaryResult.value = null
+  isSummarizingDocument.value = true
+  try {
+    documentSummaryResult.value = await summarizeDocument(
+      selectedWorkspaceId.value,
+      documentDetail.value.id,
+      session.accessToken,
+    )
+  } catch (error) {
+    summaryErrorMessage.value = extractErrorMessage(
+      error,
+      'Unable to summarize the current document right now.',
+    )
+  } finally {
+    isSummarizingDocument.value = false
   }
 }
 
@@ -1010,11 +1113,15 @@ watch(isDetailOpen, (open) => {
   tagDraft.value = ''
   limitKnowledgeSearchToCurrentDocument.value = false
   limitQaToCurrentDocument.value = false
+  documentSummaryResult.value = null
+  summaryErrorMessage.value = ''
   syncStatusPolling()
 })
 
 defineExpose({
+  activeConversationId,
   askDashboardQuestion,
+  documentSummaryResult,
   documents,
   documentDetail,
   documentExtensionFilter,
@@ -1023,13 +1130,18 @@ defineExpose({
   filenameDraft,
   isDetailOpen,
   isAskingQuestion,
+  isSummarizingDocument,
   lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
   limitQaToCurrentDocument,
   openQaCitation,
+  openSummaryCitation,
   qaErrorMessage,
   qaQuestion,
   qaResult,
+  startNewConversation,
+  summarizeCurrentDocument,
+  summaryErrorMessage,
   uploadErrorMessage,
   knowledgeExtensionFilter,
   knowledgeQuery,
@@ -1218,6 +1330,18 @@ defineExpose({
 
 .qa-result-status[data-grounded='false'] {
   color: #b45309;
+}
+
+.summary-result {
+  display: grid;
+  gap: 12px;
+}
+
+.summary-points {
+  margin: 0;
+  padding-left: 18px;
+  color: #334155;
+  line-height: 1.7;
 }
 
 .document-card {
