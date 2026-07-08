@@ -142,3 +142,85 @@ def test_qa_ask_returns_refusal_payload_when_evidence_is_insufficient(client):
     payload = response.json()
     assert payload["grounded"] is False
     assert payload["reason"] == "insufficient_evidence"
+
+
+def test_qa_ask_with_conversation_id_persists_turn(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    client.app.state.services.chat_provider = StubChatProvider("Retrieval practice strengthens memory.")
+
+    conversation = client.post(
+        f"/api/workspaces/{workspace_id}/conversations",
+        headers=headers,
+        json={"title": "Demo follow-up"},
+    ).json()
+
+    client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={
+            "files": (
+                "notes.md",
+                b"# Chapter 4\nRetrieval practice strengthens long-term memory.",
+                "text/markdown",
+            )
+        },
+    )
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/qa/ask",
+        headers=headers,
+        json={
+            "question": "What does the document say about retrieval practice?",
+            "mode": "hybrid",
+            "conversation_id": conversation["id"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["conversation_id"] == conversation["id"]
+
+    loaded = client.get(
+        f"/api/workspaces/{workspace_id}/conversations/{conversation['id']}",
+        headers=headers,
+    ).json()
+    assert len(loaded["turns"]) == 1
+    assert loaded["turns"][0]["question"] == "What does the document say about retrieval practice?"
+    assert loaded["turns"][0]["grounded"] is True
+
+
+def test_qa_ask_rejects_conversation_outside_current_owner_workspace(client):
+    admin = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
+    admin_workspace_id = admin["current_workspace"]["id"]
+
+    other = client.post(
+        "/api/auth/register",
+        json={"email": "reader@example.com", "password": "Password123!"},
+    ).json()
+    other_headers = {"Authorization": f"Bearer {other['access_token']}"}
+    other_workspace_id = other["current_workspace"]["id"]
+    foreign_conversation = client.post(
+        f"/api/workspaces/{other_workspace_id}/conversations",
+        headers=other_headers,
+        json={},
+    ).json()
+
+    response = client.post(
+        f"/api/workspaces/{admin_workspace_id}/qa/ask",
+        headers=admin_headers,
+        json={
+            "question": "What does the document say?",
+            "conversation_id": foreign_conversation["id"],
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found"

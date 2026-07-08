@@ -5,6 +5,12 @@ from sqlmodel import Session
 
 from backend.app.api.deps import require_current_user
 from backend.app.schemas.qa import QAAskRequest, QAAskResponse
+from backend.app.services.conversations import (
+    build_recent_turn_context,
+    get_conversation_for_owner,
+    list_recent_turns,
+    save_conversation_turn,
+)
 from backend.app.services.qa import ask_workspace_question
 from backend.app.services.workspaces import get_workspace_for_owner
 
@@ -22,6 +28,19 @@ def ask_workspace_question_endpoint(
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        conversation = None
+        conversation_context = ""
+        if payload.conversation_id is not None:
+            conversation = get_conversation_for_owner(
+                session,
+                conversation_id=payload.conversation_id,
+                workspace_id=workspace.id,
+                owner_user_id=user.id,
+            )
+            if conversation is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+            recent_turns = list_recent_turns(session, conversation_id=conversation.id)
+            conversation_context = build_recent_turn_context(recent_turns)
         try:
             result = ask_workspace_question(
                 session=session,
@@ -31,6 +50,7 @@ def ask_workspace_question_endpoint(
                 document_id=payload.document_id,
                 tags=payload.tags,
                 file_extension=payload.file_extension,
+                conversation_context=conversation_context,
                 vector_index=request.app.state.services.vector_index,
                 embedder=request.app.state.services.embedder,
                 chat_provider=request.app.state.services.chat_provider,
@@ -39,4 +59,14 @@ def ask_workspace_question_endpoint(
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-        return QAAskResponse(**result)
+        if conversation is not None:
+            save_conversation_turn(
+                session,
+                conversation=conversation,
+                question=result["question"],
+                answer=result["answer"],
+                grounded=result["grounded"],
+                reason=result["reason"],
+                citations=result["citations"],
+            )
+        return QAAskResponse(**result, conversation_id=conversation.id if conversation is not None else None)

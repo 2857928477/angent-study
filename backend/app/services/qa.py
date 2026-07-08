@@ -30,6 +30,7 @@ def ask_workspace_question(
     document_id: int | None,
     tags: list[str] | None,
     file_extension: str | None,
+    conversation_context: str | None = None,
     vector_index,
     embedder,
     chat_provider,
@@ -84,7 +85,11 @@ def ask_workspace_question(
     ]
     if not selected:
         return _build_refusal(question=normalized_question, citations=[])
-    prompt = _build_grounded_prompt(question=normalized_question, evidence=selected)
+    prompt = _build_grounded_prompt(
+        question=normalized_question,
+        evidence=selected,
+        conversation_context=conversation_context,
+    )
     answer = chat_provider.complete(prompt).strip()
     if not answer or answer == "INSUFFICIENT_EVIDENCE":
         return _build_refusal(question=normalized_question, citations=citations)
@@ -201,13 +206,23 @@ def _dedupe_evidence_by_excerpt(results: list[SearchResult]) -> list[SearchResul
     return selected
 
 
-def _build_grounded_prompt(*, question: str, evidence: list[SearchResult]) -> str:
+def _build_grounded_prompt(
+    *,
+    question: str,
+    evidence: list[SearchResult],
+    conversation_context: str | None = None,
+) -> str:
     parts = [
         "You answer only from the provided evidence.",
+        "Use the recent conversation only to understand references in the current question.",
         "If the evidence is insufficient, return INSUFFICIENT_EVIDENCE.",
-        f"Question: {question}",
-        "Evidence:",
     ]
+    if conversation_context:
+        parts.extend(["", conversation_context.strip()])
+    parts.extend([
+        f"Current question: {question}",
+        "Evidence:",
+    ])
     for index, item in enumerate(evidence, start=1):
         parts.append(f"[{index}] {_evidence_excerpt(item.text)}")
     return "\n".join(parts)

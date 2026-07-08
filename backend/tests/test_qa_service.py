@@ -631,6 +631,49 @@ def test_ask_workspace_question_deduplicates_matching_evidence_excerpts(engine):
 
     assert result["grounded"] is True
     assert len(result["citations"]) == 1
+
+
+def test_ask_workspace_question_includes_recent_conversation_context(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    chat_provider = CapturingChatProvider("It says retrieval practice helps memory.")
+
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+        _index_document(
+            vector_index,
+            embedder,
+            document,
+            "# Chapter 4\nRetrieval practice strengthens long-term memory.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What does that imply for review?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            conversation_context="Recent conversation:\nUser: What is retrieval practice?\nAssistant: It is recall practice.",
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=chat_provider,
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert chat_provider.prompts
+    assert "Recent conversation:" in chat_provider.prompts[0]
+    assert "What is retrieval practice?" in chat_provider.prompts[0]
+    assert "Current question: What does that imply for review?" in chat_provider.prompts[0]
     assert chat_provider.prompts
     assert "[1]" in chat_provider.prompts[0]
     assert "[2]" not in chat_provider.prompts[0]
