@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from sqlalchemy import Engine, create_engine
 from sqlmodel import Session, SQLModel
 

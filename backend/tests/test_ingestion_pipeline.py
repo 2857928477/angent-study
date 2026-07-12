@@ -1,9 +1,7 @@
-from pathlib import Path
 
 from backend.app.services.ingestion import (
-    IngestionResult,
-    classify_document_kind,
     chunk_text,
+    classify_document_kind,
     split_into_sections,
 )
 

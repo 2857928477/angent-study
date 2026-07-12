@@ -2,6 +2,7 @@ from sqlmodel import Session
 
 from backend.app.models.document import DocumentStatus
 from backend.app.services.documents import create_document_record
+from backend.app.services.vector_index import VectorChunk
 
 
 def test_upload_document_requires_authentication(client):
@@ -463,6 +464,88 @@ def test_reindex_workspace_restores_search_hits_for_all_documents(client):
     assert search_after_second.json()["items"]
 
 
+def test_reindex_workspace_skips_healthy_completed_documents(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    document = client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"healthy retrieval index", "text/plain")},
+    ).json()["documents"][0]
+    calls: list[int] = []
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/reindex",
+        headers=headers,
+    )
+    detail = client.get(
+        f"/api/workspaces/{workspace_id}/documents/{document['id']}",
+        headers=headers,
+    )
+
+    assert response.status_code == 202
+    assert response.json()["document_count"] == 1
+    assert response.json()["reindexed_count"] == 0
+    assert response.json()["orphaned_count"] == 0
+    assert calls == []
+    assert detail.json()["status"] == "completed"
+
+
+def test_reindex_workspace_removes_orphaned_chunks_without_reembedding(client, monkeypatch):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.txt", b"healthy source document", "text/plain")},
+    )
+    orphan_text = "orphaned vector chunk"
+    client.app.state.services.vector_index.upsert_chunks(
+        workspace_id=workspace_id,
+        chunks=[
+            VectorChunk(
+                chunk_id="orphan-chunk",
+                document_id=999999,
+                workspace_id=workspace_id,
+                text=orphan_text,
+                embedding=client.app.state.services.embedder.embed_text(orphan_text),
+                metadata={},
+            )
+        ],
+    )
+    calls: list[int] = []
+
+    def fake_run_document_job(*args, **kwargs):
+        calls.append(kwargs["document_id"])
+
+    monkeypatch.setattr("backend.app.api.documents.run_document_job", fake_run_document_job)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/documents/reindex",
+        headers=headers,
+    )
+    chunks = client.app.state.services.vector_index.list_chunks(workspace_id=workspace_id)
+
+    assert response.status_code == 202
+    assert response.json()["reindexed_count"] == 0
+    assert response.json()["orphaned_count"] == 1
+    assert all(chunk.document_id != 999999 for chunk in chunks)
+    assert calls == []
+
+
 def test_reindex_workspace_does_not_requeue_pending_documents(client, monkeypatch):
     login = client.post(
         "/api/auth/login",
@@ -659,3 +742,75 @@ def test_upload_image_document_records_failed_ocr_error_after_worker_processing(
     assert detail.json()["status"] == "failed"
     assert detail.json()["metadata"]["ocr_used"] is True
     assert detail.json()["metadata"]["ocr_error"] == "ocr failed"
+
+
+def test_failed_ocr_document_can_retry_to_completed_and_restore_search(client):
+    from backend.app.services.runtime import RuntimeServices
+
+    class FailingOcrProvider:
+        def extract_text(self, path):
+            raise RuntimeError("ocr failed before retry")
+
+    class SuccessfulOcrProvider:
+        def extract_text(self, path):
+            return "Recovered OCR retrieval notes"
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    app = client.app
+    original_services = app.state.services
+
+    def services_with(ocr_provider):
+        return RuntimeServices(
+            extractor=original_services.extractor,
+            embedder=original_services.embedder,
+            vector_index=original_services.vector_index,
+            embedding_backend=original_services.embedding_backend,
+            vector_store_backend=original_services.vector_store_backend,
+            ocr_backend=original_services.ocr_backend,
+            ocr_provider=ocr_provider,
+            chat_provider=original_services.chat_provider,
+            rerank_provider=original_services.rerank_provider,
+        )
+
+    app.state.services = services_with(FailingOcrProvider())
+    try:
+        upload = client.post(
+            f"/api/workspaces/{workspace_id}/documents/upload",
+            headers=headers,
+            files={"files": ("retry.png", b"\x89PNG\r\n\x1a\nretry", "image/png")},
+        )
+        document_id = upload.json()["documents"][0]["id"]
+        failed_detail = client.get(
+            f"/api/workspaces/{workspace_id}/documents/{document_id}",
+            headers=headers,
+        )
+
+        app.state.services = services_with(SuccessfulOcrProvider())
+        retry = client.post(
+            f"/api/workspaces/{workspace_id}/documents/{document_id}/reindex",
+            headers=headers,
+        )
+        completed_detail = client.get(
+            f"/api/workspaces/{workspace_id}/documents/{document_id}",
+            headers=headers,
+        )
+        search = client.get(
+            f"/api/workspaces/{workspace_id}/search",
+            headers=headers,
+            params={"q": "retrieval"},
+        )
+    finally:
+        app.state.services = original_services
+
+    assert failed_detail.json()["status"] == "failed"
+    assert failed_detail.json()["metadata"]["ocr_error"] == "ocr failed before retry"
+    assert retry.status_code == 202
+    assert completed_detail.json()["status"] == "completed"
+    assert completed_detail.json()["metadata"]["ocr_error"] is None
+    assert "Recovered OCR retrieval notes" in completed_detail.json()["preview_excerpt"]
+    assert search.json()["items"]

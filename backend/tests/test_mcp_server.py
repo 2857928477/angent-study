@@ -1,4 +1,3 @@
-import asyncio
 
 from backend.app.mcp_server import create_mcp_app
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlmodel import Session
 
 from backend.app.api.auth import router as auth_router
 from backend.app.api.conversations import router as conversations_router
@@ -12,16 +13,16 @@ from backend.app.api.search import router as search_router
 from backend.app.api.summary import router as summary_router
 from backend.app.api.workspaces import router as workspaces_router
 from backend.app.core.config import Settings
-from backend.app.db.database import build_engine, create_db_and_tables
-from backend.app.services.runtime import build_runtime_services
+from backend.app.db.database import build_engine
+from backend.app.db.migrations import upgrade_database
 from backend.app.services.bootstrap import bootstrap_initial_data
-from sqlmodel import Session
+from backend.app.services.runtime import build_runtime_services
 
 
 def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     settings = settings or Settings()
     engine = engine or build_engine(settings)
-    create_db_and_tables(engine)
+    upgrade_database(engine)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

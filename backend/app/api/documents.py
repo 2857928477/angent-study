@@ -2,7 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlmodel import Session
 
 from backend.app.api.deps import require_current_user
@@ -10,13 +19,12 @@ from backend.app.models.document import DocumentStatus
 from backend.app.schemas.document import (
     DocumentListResponse,
     DocumentPreviewResponse,
-    DocumentUploadResponse,
-    DocumentUploadSummary,
     DocumentRenameRequest,
     DocumentResponse,
     DocumentUpdateRequest,
+    DocumentUploadResponse,
+    DocumentUploadSummary,
 )
-from backend.app.services.documents_detail import build_document_preview, get_document_with_access, update_document_tags
 from backend.app.services.documents import (
     create_document_record_with_outcome,
     delete_document_record,
@@ -25,6 +33,12 @@ from backend.app.services.documents import (
     mark_workspace_documents_for_reindex,
     rename_document_record,
 )
+from backend.app.services.documents_detail import (
+    build_document_preview,
+    get_document_with_access,
+    update_document_tags,
+)
+from backend.app.services.index_consistency import inspect_workspace_index
 from backend.app.services.workspaces import get_workspace_for_owner
 from backend.app.workers.document_jobs import run_document_job
 
@@ -138,9 +152,20 @@ def reindex_workspace_documents(
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        consistency = inspect_workspace_index(
+            session,
+            workspace_id=workspace.id,
+            vector_index=request.app.state.services.vector_index,
+        )
+        for orphaned_document_id in consistency.orphaned_document_ids:
+            request.app.state.services.vector_index.delete_document(
+                workspace_id=workspace.id,
+                document_id=orphaned_document_id,
+            )
         documents, queued_documents = mark_workspace_documents_for_reindex(
             session,
             workspace_id=workspace.id,
+            document_ids=set(consistency.missing_document_ids),
         )
         for document in queued_documents:
             background_tasks.add_task(
@@ -150,7 +175,12 @@ def reindex_workspace_documents(
                 document_id=document.id,
                 base_dir=request.app.state.settings.data_dir,
             )
-        return {"status": "pending", "document_count": len(documents)}
+        return {
+            "status": "pending",
+            "document_count": len(documents),
+            "reindexed_count": len(queued_documents),
+            "orphaned_count": len(consistency.orphaned_document_ids),
+        }
 
 
 @router.post(

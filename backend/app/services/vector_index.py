@@ -121,7 +121,7 @@ class ChromaVectorIndex:
         metadatas = result.get("metadatas", [[]])[0]
         distances = result.get("distances", [[]])[0]
         items: list[SearchResult] = []
-        for chunk_id, text, metadata, distance in zip(ids, documents, metadatas, distances):
+        for chunk_id, text, metadata, distance in zip(ids, documents, metadatas, distances, strict=False):
             payload = metadata or {}
             items.append(
                 SearchResult(
@@ -145,7 +145,7 @@ class ChromaVectorIndex:
         metadatas = result.get("metadatas", [])
         embeddings = result.get("embeddings", [])
         chunks: list[VectorChunk] = []
-        for chunk_id, text, metadata, embedding in zip(ids, documents, metadatas, embeddings):
+        for chunk_id, text, metadata, embedding in zip(ids, documents, metadatas, embeddings, strict=False):
             payload = metadata or {}
             embedding_values = [] if embedding is None else [float(value) for value in embedding]
             chunks.append(
@@ -167,7 +167,7 @@ class ChromaVectorIndex:
 def _cosine_similarity(left: list[float], right: list[float]) -> float:
     if len(left) != len(right):
         return 0.0
-    numerator = sum(l * r for l, r in zip(left, right))
-    left_norm = sqrt(sum(l * l for l in left)) or 1.0
-    right_norm = sqrt(sum(r * r for r in right)) or 1.0
+    numerator = sum(left_value * right_value for left_value, right_value in zip(left, right, strict=False))
+    left_norm = sqrt(sum(value * value for value in left)) or 1.0
+    right_norm = sqrt(sum(value * value for value in right)) or 1.0
     return numerator / (left_norm * right_norm)

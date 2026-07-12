@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-from datetime import datetime, timezone
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import update
@@ -11,7 +11,6 @@ from sqlmodel import Session, select
 
 from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.storage import build_document_storage_path
-
 
 DocumentImportOutcome = str
 
@@ -224,11 +223,15 @@ def mark_workspace_documents_for_reindex(
     session: Session,
     *,
     workspace_id: int,
+    document_ids: set[int] | None = None,
 ) -> tuple[list[Document], list[Document]]:
     documents = list_documents(session, workspace_id=workspace_id)
     refreshed_documents: list[Document] = []
     queued_documents: list[Document] = []
     for document in documents:
+        if document_ids is not None and document.id not in document_ids:
+            refreshed_documents.append(document)
+            continue
         if document.status in {DocumentStatus.pending, DocumentStatus.processing}:
             refreshed_documents.append(document)
             continue

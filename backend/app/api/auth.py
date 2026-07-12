@@ -7,8 +7,17 @@ from backend.app.core.config import Settings
 from backend.app.core.security import generate_token
 from backend.app.models.user import User
 from backend.app.models.workspace import Workspace
-from backend.app.schemas.auth import AuthCredentials, AuthResponse, AuthUserResponse, WorkspaceResponse
-from backend.app.services.auth import authenticate_user, create_user_and_workspace, store_session_token
+from backend.app.schemas.auth import (
+    AuthCredentials,
+    AuthResponse,
+    AuthUserResponse,
+    WorkspaceResponse,
+)
+from backend.app.services.auth import (
+    authenticate_user,
+    create_user_and_workspace,
+    store_session_token,
+)
 
 router = APIRouter()
 

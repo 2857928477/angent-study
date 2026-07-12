@@ -28,6 +28,7 @@
 ## 运行方式
 
 以下命令均以项目根目录为起点。后端端口使用 `8080`，前端端口使用 `5173`。
+应用启动时会自动执行 Alembic `upgrade head`；已有 SQLite 数据会保留并补齐版本记录，新环境会创建当前版本所需表结构。
 
 ### 1. 后端
 
@@ -100,6 +101,14 @@ $env:EMBEDDING_PROVIDER='hash'
 - 给当前文档生成摘要和重点。
 
 ## 测试
+
+推荐从项目根目录运行统一质量门禁：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
+```
+
+该脚本依次执行 Ruff、后端全量测试、前端全量测试和生产构建，任一环节失败都会立即停止。
 
 后端测试：
 

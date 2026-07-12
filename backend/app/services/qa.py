@@ -7,7 +7,11 @@ from sqlmodel import Session
 
 from backend.app.models.document import Document, DocumentStatus
 from backend.app.services.documents import list_documents
-from backend.app.services.search import combine_search_candidates, filter_search_results, rank_keyword_candidates
+from backend.app.services.search import (
+    combine_search_candidates,
+    filter_search_results,
+    rank_keyword_candidates,
+)
 from backend.app.services.search_service import build_excerpt_location
 from backend.app.services.vector_index import SearchResult
 

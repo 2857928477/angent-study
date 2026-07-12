@@ -1,6 +1,5 @@
 from backend.app.core.config import Settings
-from backend.app.services.embeddings import HashEmbeddingProvider
-from backend.app.services.embeddings import OpenAIEmbeddingProvider
+from backend.app.services.embeddings import HashEmbeddingProvider, OpenAIEmbeddingProvider
 from backend.app.services.model_providers import OpenAIChatProvider, OpenAIRerankProvider
 from backend.app.services.runtime import build_runtime_services
 from backend.app.services.vector_index import ChromaVectorIndex

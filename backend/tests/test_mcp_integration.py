@@ -4,16 +4,14 @@ from sqlmodel import Session
 
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
-from backend.app.services.bootstrap import bootstrap_initial_data
-from backend.app.services.documents import list_documents
-from backend.app.services.documents import create_document_record
-from backend.app.models.document import Document
-from backend.app.models.document import DocumentStatus
+from backend.app.mcp_tools import locate_document_excerpt, scan_import_documents
+from backend.app.models.document import Document, DocumentStatus
 from backend.app.models.workspace import Workspace
+from backend.app.services.bootstrap import bootstrap_initial_data
+from backend.app.services.documents import create_document_record, list_documents
 from backend.app.services.pipeline import DocumentProcessingPipeline
 from backend.app.services.runtime import build_runtime_services
 from backend.app.workers.document_jobs import process_document_job
-from backend.app.mcp_tools import locate_document_excerpt, scan_import_documents
 
 
 def test_scan_import_documents_lists_workspace_files(tmp_path: Path) -> None:

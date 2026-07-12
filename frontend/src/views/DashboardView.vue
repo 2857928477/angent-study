@@ -365,7 +365,7 @@
             重命名文档
           </el-button>
           <el-button type="warning" plain :loading="isReindexingDocument" @click="reindexDocument">
-            重建索引
+            {{ documentDetail?.status === 'failed' ? '重试入库' : '重建索引' }}
           </el-button>
           <el-button
             plain

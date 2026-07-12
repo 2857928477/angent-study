@@ -6,7 +6,6 @@ from zipfile import ZipFile
 
 import pypdfium2
 
-
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 

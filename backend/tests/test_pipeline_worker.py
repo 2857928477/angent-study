@@ -4,19 +4,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.models.document import Document, DocumentStatus
+from backend.app.services import ocr as ocr_module
 from backend.app.services.bootstrap import bootstrap_initial_data
 from backend.app.services.documents import claim_pending_document, create_document_record
 from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.extractors import PlainTextExtractor
-from backend.app.services.runtime import build_runtime_services
-from backend.app.services import ocr as ocr_module
 from backend.app.services.ocr import PaddleOcrProvider
 from backend.app.services.pipeline import DocumentProcessingPipeline, ProcessingResult
+from backend.app.services.runtime import build_runtime_services
 from backend.app.services.vector_index import InMemoryVectorIndex
 from backend.app.workers.document_jobs import process_document_job, run_document_job
 

@@ -3,20 +3,18 @@ from __future__ import annotations
 import mimetypes
 from pathlib import Path
 
+from sqlmodel import Session, select
+
 from backend.app.core.config import Settings
 from backend.app.db.database import build_engine, create_db_and_tables
 from backend.app.models.document import Document
 from backend.app.models.workspace import Workspace
-from backend.app.services.documents import calculate_file_hash
-from backend.app.services.documents import create_document_record_with_outcome
+from backend.app.services.documents import calculate_file_hash, create_document_record_with_outcome
 from backend.app.services.extractors import IMAGE_EXTENSIONS
 from backend.app.services.ingestion import classify_document_kind
 from backend.app.services.runtime import build_runtime_services
 from backend.app.services.search_service import locate_best_excerpt, scan_storage_files
 from backend.app.workers.document_jobs import run_document_job
-from sqlmodel import Session
-from sqlmodel import select
-
 
 SUPPORTED_IMPORT_SUFFIXES = {".pdf", ".docx", ".txt", ".md", *IMAGE_EXTENSIONS}
 

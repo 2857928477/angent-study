@@ -527,6 +527,7 @@ test('shows failed document summary in the document list and detail drawer', asy
   await flushPromises()
 
   expect(wrapper.text()).toContain('ocr failed on page 1')
+  expect(wrapper.text()).toContain('重试入库')
 })
 
 test('polls document list while there are pending documents', async () => {
