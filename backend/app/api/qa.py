@@ -6,6 +6,7 @@ from sqlmodel import Session
 from backend.app.api.deps import require_current_user
 from backend.app.schemas.qa import QAAskRequest, QAAskResponse
 from backend.app.services.conversations import (
+    build_follow_up_retrieval_query,
     build_recent_turn_context,
     get_conversation_for_owner,
     list_recent_turns,
@@ -30,6 +31,7 @@ def ask_workspace_question_endpoint(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
         conversation = None
         conversation_context = ""
+        retrieval_question = payload.question
         if payload.conversation_id is not None:
             conversation = get_conversation_for_owner(
                 session,
@@ -41,6 +43,7 @@ def ask_workspace_question_endpoint(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
             recent_turns = list_recent_turns(session, conversation_id=conversation.id)
             conversation_context = build_recent_turn_context(recent_turns)
+            retrieval_question = build_follow_up_retrieval_query(payload.question, recent_turns)
         try:
             result = ask_workspace_question(
                 session=session,
@@ -51,6 +54,7 @@ def ask_workspace_question_endpoint(
                 tags=payload.tags,
                 file_extension=payload.file_extension,
                 conversation_context=conversation_context,
+                retrieval_question=retrieval_question,
                 vector_index=request.app.state.services.vector_index,
                 embedder=request.app.state.services.embedder,
                 chat_provider=request.app.state.services.chat_provider,

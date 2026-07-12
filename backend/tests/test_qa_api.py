@@ -1,5 +1,7 @@
 import json
 
+from backend.app.services.embeddings import HashEmbeddingProvider
+
 
 class StubChatProvider:
     def __init__(self, response: str) -> None:
@@ -13,6 +15,16 @@ class StubChatProvider:
                 "insufficient_evidence": False,
             }
         )
+
+
+class CapturingEmbeddingProvider:
+    def __init__(self) -> None:
+        self.delegate = HashEmbeddingProvider(dimension=64)
+        self.inputs: list[str] = []
+
+    def embed_text(self, text: str) -> list[float]:
+        self.inputs.append(text)
+        return self.delegate.embed_text(text)
 
 
 def test_qa_ask_returns_grounded_answer_with_citations(client):
@@ -234,3 +246,49 @@ def test_qa_ask_rejects_conversation_outside_current_owner_workspace(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Conversation not found"
+
+
+def test_qa_follow_up_retrieval_reuses_recent_question_and_source(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    embedder = CapturingEmbeddingProvider()
+    client.app.state.services.embedder = embedder
+    client.app.state.services.chat_provider = StubChatProvider("Retrieval practice strengthens memory.")
+    conversation = client.post(
+        f"/api/workspaces/{workspace_id}/conversations",
+        headers=headers,
+        json={},
+    ).json()
+    client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={
+            "files": (
+                "notes.md",
+                b"# Chapter 4\nRetrieval practice has two benefits for memory.",
+                "text/markdown",
+            )
+        },
+    )
+    first_question = "What are the benefits of retrieval practice?"
+    client.post(
+        f"/api/workspaces/{workspace_id}/qa/ask",
+        headers=headers,
+        json={"question": first_question, "conversation_id": conversation["id"]},
+    )
+    embedder.inputs.clear()
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/qa/ask",
+        headers=headers,
+        json={"question": "What is the second point?", "conversation_id": conversation["id"]},
+    )
+
+    assert response.status_code == 200
+    assert first_question in embedder.inputs[-1]
+    assert "notes.md / Chapter 4" in embedder.inputs[-1]
+    assert "What is the second point?" in embedder.inputs[-1]

@@ -161,6 +161,42 @@
           </div>
         </div>
 
+        <div class="conversation-controls">
+          <el-select
+            v-model="activeConversationId"
+            placeholder="选择历史对话"
+            clearable
+            @change="selectConversation"
+          >
+            <el-option
+              v-for="conversation in conversations"
+              :key="conversation.id"
+              :label="conversation.title"
+              :value="conversation.id"
+            />
+          </el-select>
+          <el-input v-model="conversationTitleDraft" placeholder="对话标题" maxlength="120" />
+          <el-button plain :loading="isManagingConversation" @click="loadConversations">
+            刷新对话
+          </el-button>
+          <el-button
+            plain
+            :disabled="!activeConversationId || !conversationTitleDraft.trim()"
+            :loading="isManagingConversation"
+            @click="renameActiveConversation"
+          >
+            重命名
+          </el-button>
+          <el-button
+            type="danger"
+            plain
+            :disabled="!activeConversationId"
+            :loading="isManagingConversation"
+            @click="deleteActiveConversation"
+          >
+            删除对话
+          </el-button>
+        </div>
         <p v-if="qaErrorMessage" class="section-hint error-hint">{{ qaErrorMessage }}</p>
         <article v-if="qaResult" class="qa-result-card">
           <p class="qa-result-status" :data-grounded="qaResult.grounded">
@@ -447,7 +483,11 @@ import {
   api,
   askWorkspaceQuestion as requestWorkspaceQuestion,
   createConversation,
+  listConversations,
+  removeConversation,
+  renameConversation,
   summarizeDocument,
+  type ConversationResponse,
   type DocumentDetail,
   type DocumentSummaryResponse,
   type DocumentSummary,
@@ -499,6 +539,9 @@ const qaResult = ref<QAAskResponse | null>(null)
 const qaErrorMessage = ref('')
 const limitQaToCurrentDocument = ref(false)
 const activeConversationId = ref<number | null>(null)
+const conversations = ref<ConversationResponse[]>([])
+const conversationTitleDraft = ref('')
+const isManagingConversation = ref(false)
 const documentSummaryResult = ref<DocumentSummaryResponse | null>(null)
 const isSummarizingDocument = ref(false)
 const summaryErrorMessage = ref('')
@@ -857,6 +900,8 @@ function clearQaState({ clearQuestion = true }: { clearQuestion?: boolean } = {}
   qaErrorMessage.value = ''
   limitQaToCurrentDocument.value = false
   activeConversationId.value = null
+  conversations.value = []
+  conversationTitleDraft.value = ''
   documentSummaryResult.value = null
   summaryErrorMessage.value = ''
 }
@@ -974,14 +1019,76 @@ async function ensureActiveConversation() {
   if (activeConversationId.value) return activeConversationId.value
   const conversation = await createConversation(selectedWorkspaceId.value, session.accessToken)
   activeConversationId.value = conversation.id
+  conversations.value = [conversation, ...conversations.value.filter((item) => item.id !== conversation.id)]
+  conversationTitleDraft.value = conversation.title
   return conversation.id
 }
 
 function startNewConversation() {
   activeConversationId.value = null
+  conversationTitleDraft.value = ''
   qaResult.value = null
   qaErrorMessage.value = ''
   qaQuestion.value = ''
+}
+
+function selectConversation(conversationId: number | null) {
+  activeConversationId.value = conversationId
+  conversationTitleDraft.value =
+    conversations.value.find((conversation) => conversation.id === conversationId)?.title ?? ''
+  qaResult.value = null
+  qaErrorMessage.value = ''
+}
+
+async function loadConversations() {
+  if (!selectedWorkspaceId.value) return
+  isManagingConversation.value = true
+  try {
+    conversations.value = await listConversations(selectedWorkspaceId.value, session.accessToken)
+    selectConversation(activeConversationId.value)
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法加载历史对话。')
+  } finally {
+    isManagingConversation.value = false
+  }
+}
+
+async function renameActiveConversation() {
+  if (!selectedWorkspaceId.value || !activeConversationId.value) return
+  const title = conversationTitleDraft.value.trim()
+  if (!title) return
+  isManagingConversation.value = true
+  try {
+    const updated = await renameConversation(
+      selectedWorkspaceId.value,
+      activeConversationId.value,
+      title,
+      session.accessToken,
+    )
+    conversations.value = conversations.value.map((item) =>
+      item.id === updated.id ? updated : item,
+    )
+    conversationTitleDraft.value = updated.title
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法重命名对话。')
+  } finally {
+    isManagingConversation.value = false
+  }
+}
+
+async function deleteActiveConversation() {
+  if (!selectedWorkspaceId.value || !activeConversationId.value) return
+  const conversationId = activeConversationId.value
+  isManagingConversation.value = true
+  try {
+    await removeConversation(selectedWorkspaceId.value, conversationId, session.accessToken)
+    conversations.value = conversations.value.filter((item) => item.id !== conversationId)
+    startNewConversation()
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法删除对话。')
+  } finally {
+    isManagingConversation.value = false
+  }
 }
 
 async function summarizeCurrentDocument() {
@@ -1181,6 +1288,9 @@ watch(isDetailOpen, (open) => {
 defineExpose({
   activeConversationId,
   askDashboardQuestion,
+  conversationTitleDraft,
+  conversations,
+  deleteActiveConversation,
   documentSummaryResult,
   documents,
   documentDetail,
@@ -1194,12 +1304,14 @@ defineExpose({
   lastUploadSummary,
   limitKnowledgeSearchToCurrentDocument,
   limitQaToCurrentDocument,
+  loadConversations,
   openQaCitation,
   openGroundedItemCitation,
   openSummaryCitation,
   qaErrorMessage,
   qaQuestion,
   qaResult,
+  renameActiveConversation,
   startNewConversation,
   summarizeCurrentDocument,
   summaryErrorMessage,
@@ -1378,6 +1490,20 @@ defineExpose({
   width: 100%;
   text-align: left;
   cursor: pointer;
+}
+
+.conversation-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) repeat(3, auto);
+  gap: 8px;
+  align-items: center;
+  margin: 14px 0;
+}
+
+@media (max-width: 900px) {
+  .conversation-controls {
+    grid-template-columns: 1fr;
+  }
 }
 
 .qa-result-status {

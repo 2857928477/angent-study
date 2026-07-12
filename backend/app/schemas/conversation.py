@@ -10,6 +10,10 @@ class ConversationCreateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
 
 
+class ConversationUpdateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
 class ConversationTurnResponse(BaseModel):
     id: int
     question: str

@@ -161,6 +161,38 @@ export async function createConversation(workspaceId: number, accessToken: strin
   return data
 }
 
+export async function listConversations(workspaceId: number, accessToken: string) {
+  const { data } = await api.get<ConversationResponse[]>(
+    `/workspaces/${workspaceId}/conversations`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  return data
+}
+
+export async function renameConversation(
+  workspaceId: number,
+  conversationId: number,
+  title: string,
+  accessToken: string,
+) {
+  const { data } = await api.patch<ConversationResponse>(
+    `/workspaces/${workspaceId}/conversations/${conversationId}`,
+    { title },
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  return data
+}
+
+export async function removeConversation(
+  workspaceId: number,
+  conversationId: number,
+  accessToken: string,
+) {
+  await api.delete(`/workspaces/${workspaceId}/conversations/${conversationId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+}
+
 export async function summarizeDocument(
   workspaceId: number,
   documentId: number,

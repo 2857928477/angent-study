@@ -1,11 +1,16 @@
 from sqlmodel import Session
 
 from backend.app.services.conversations import (
+    build_follow_up_retrieval_query,
     build_recent_turn_context,
     create_conversation,
+    delete_conversation,
     get_conversation_for_owner,
+    list_conversation_turns,
+    list_conversations_for_owner,
     list_recent_turns,
     save_conversation_turn,
+    update_conversation_title,
 )
 
 
@@ -113,3 +118,58 @@ def test_recent_turn_context_caps_total_length_and_keeps_latest_turn(engine):
     assert len(context) <= 1800
     assert "Question 2" in context
     assert "Answer 2" in context
+
+
+def test_list_update_and_delete_conversations_are_owner_workspace_scoped(engine):
+    with Session(engine) as session:
+        older = create_conversation(session, workspace_id=1, owner_user_id=1, title="Older")
+        newer = create_conversation(session, workspace_id=1, owner_user_id=1, title="Newer")
+        create_conversation(session, workspace_id=2, owner_user_id=1, title="Other workspace")
+        create_conversation(session, workspace_id=1, owner_user_id=2, title="Other owner")
+        save_conversation_turn(
+            session,
+            conversation=older,
+            question="Question",
+            answer="Answer",
+            grounded=True,
+            reason=None,
+            citations=[],
+        )
+
+        conversations = list_conversations_for_owner(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+        )
+        conversation_titles = [conversation.title for conversation in conversations]
+        renamed = update_conversation_title(session, conversation=newer, title="Renamed")
+        renamed_title = renamed.title
+        delete_conversation(session, conversation=older)
+
+        remaining_turns = list_conversation_turns(session, conversation_id=older.id)
+
+    assert conversation_titles == ["Older", "Newer"]
+    assert renamed_title == "Renamed"
+    assert remaining_turns == []
+
+
+def test_follow_up_retrieval_query_uses_recent_question_and_source_with_bound(engine):
+    with Session(engine) as session:
+        conversation = create_conversation(session, workspace_id=1, owner_user_id=1)
+        save_conversation_turn(
+            session,
+            conversation=conversation,
+            question="Explain retrieval practice " + ("detail " * 200),
+            answer="It strengthens memory.",
+            grounded=True,
+            reason=None,
+            citations=[{"filename": "notes.md", "section_heading": "Chapter 4"}],
+        )
+        turns = list_recent_turns(session, conversation_id=conversation.id)
+
+    query = build_follow_up_retrieval_query("What is the second point?", turns)
+
+    assert query.startswith("What is the second point?")
+    assert "Explain retrieval practice" in query
+    assert "notes.md / Chapter 4" in query
+    assert len(query) <= 1000

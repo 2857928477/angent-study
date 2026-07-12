@@ -10,6 +10,8 @@ from backend.app.models.conversation import Conversation, ConversationTurn
 _RECENT_TURN_LIMIT = 3
 _CONTEXT_TEXT_LIMIT = 600
 _CONTEXT_TOTAL_LIMIT = 1800
+_RETRIEVAL_QUERY_LIMIT = 1000
+_RETRIEVAL_PRIOR_QUESTION_LIMIT = 350
 
 
 def create_conversation(
@@ -43,6 +45,32 @@ def get_conversation_for_owner(
         Conversation.owner_user_id == owner_user_id,
     )
     return session.exec(statement).first()
+
+
+def list_conversations_for_owner(
+    session: Session,
+    *,
+    workspace_id: int,
+    owner_user_id: int,
+) -> list[Conversation]:
+    statement = (
+        select(Conversation)
+        .where(
+            Conversation.workspace_id == workspace_id,
+            Conversation.owner_user_id == owner_user_id,
+        )
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+    )
+    return list(session.exec(statement).all())
+
+
+def list_conversation_turns(session: Session, *, conversation_id: int) -> list[ConversationTurn]:
+    statement = (
+        select(ConversationTurn)
+        .where(ConversationTurn.conversation_id == conversation_id)
+        .order_by(ConversationTurn.id.asc())
+    )
+    return list(session.exec(statement).all())
 
 
 def list_recent_turns(
@@ -87,6 +115,30 @@ def save_conversation_turn(
     return turn
 
 
+def update_conversation_title(
+    session: Session,
+    *,
+    conversation: Conversation,
+    title: str,
+) -> Conversation:
+    normalized = title.strip()
+    if not normalized:
+        raise ValueError("Conversation title is required")
+    conversation.title = normalized
+    conversation.updated_at = datetime.now(timezone.utc)
+    session.add(conversation)
+    session.commit()
+    session.refresh(conversation)
+    return conversation
+
+
+def delete_conversation(session: Session, *, conversation: Conversation) -> None:
+    for turn in list_conversation_turns(session, conversation_id=int(conversation.id or 0)):
+        session.delete(turn)
+    session.delete(conversation)
+    session.commit()
+
+
 def build_recent_turn_context(turns: list[ConversationTurn]) -> str:
     if not turns:
         return ""
@@ -113,11 +165,38 @@ def build_recent_turn_context(turns: list[ConversationTurn]) -> str:
     return "\n".join([heading, *reversed(selected)])
 
 
+def build_follow_up_retrieval_query(question: str, turns: list[ConversationTurn]) -> str:
+    current = " ".join(question.split())
+    if not turns:
+        return current
+    blocks = [current]
+    current_length = len(current)
+    for turn in reversed(turns[-_RECENT_TURN_LIMIT:]):
+        prior_question = _compact_retrieval_text(turn.question)
+        sources = _source_labels(turn.citations)
+        lines = [f"Previous question: {prior_question}"]
+        if sources:
+            lines.append(f"Previous sources: {', '.join(sources)}")
+        block = "\n".join(lines)
+        if current_length + len(block) + 1 > _RETRIEVAL_QUERY_LIMIT:
+            continue
+        blocks.append(block)
+        current_length += len(block) + 1
+    return "\n".join(blocks)
+
+
 def _compact_text(value: str) -> str:
     normalized = " ".join(value.split())
     if len(normalized) <= _CONTEXT_TEXT_LIMIT:
         return normalized
     return normalized[:_CONTEXT_TEXT_LIMIT].rstrip() + "..."
+
+
+def _compact_retrieval_text(value: str) -> str:
+    normalized = " ".join(value.split())
+    if len(normalized) <= _RETRIEVAL_PRIOR_QUESTION_LIMIT:
+        return normalized
+    return normalized[:_RETRIEVAL_PRIOR_QUESTION_LIMIT].rstrip() + "..."
 
 
 def _first_source_label(citations: list[dict[str, Any]]) -> str:
@@ -129,3 +208,12 @@ def _first_source_label(citations: list[dict[str, Any]]) -> str:
     if filename and section:
         return f"{filename} / {section}"
     return filename or section
+
+
+def _source_labels(citations: list[dict[str, Any]]) -> list[str]:
+    labels: list[str] = []
+    for citation in citations[:3]:
+        label = _first_source_label([citation])
+        if label and label not in labels:
+            labels.append(label)
+    return labels

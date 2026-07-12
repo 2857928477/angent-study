@@ -40,6 +40,27 @@ vi.mock('../src/api', () => {
       )
       return response.data
     }),
+    listConversations: vi.fn(async (workspaceId: number, accessToken: string) => {
+      const response = await mockedApi.get(`/workspaces/${workspaceId}/conversations`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      return response.data
+    }),
+    renameConversation: vi.fn(
+      async (workspaceId: number, conversationId: number, title: string, accessToken: string) => {
+        const response = await mockedApi.patch(
+          `/workspaces/${workspaceId}/conversations/${conversationId}`,
+          { title },
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        )
+        return response.data
+      },
+    ),
+    removeConversation: vi.fn(async (workspaceId: number, conversationId: number, accessToken: string) => {
+      await mockedApi.delete(`/workspaces/${workspaceId}/conversations/${conversationId}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+    }),
     summarizeDocument: vi.fn(async (workspaceId: number, documentId: number, accessToken: string) => {
       const response = await mockedApi.post(
         `/workspaces/${workspaceId}/documents/${documentId}/summary`,
@@ -1808,6 +1829,45 @@ test('reuses the active conversation for follow-up questions', async () => {
     expect.objectContaining({ headers: expect.any(Object) }),
   )
   expect((wrapper.vm as any).activeConversationId).toBe(33)
+})
+
+test('loads renames and deletes workspace conversations', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [createDocumentSummary()] } })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  mockedApi.get.mockResolvedValueOnce({
+    data: [createConversationResponse({ id: 33, title: 'Review notes' })],
+  })
+  await (wrapper.vm as any).loadConversations()
+  ;(wrapper.vm as any).selectConversation(33)
+  ;(wrapper.vm as any).conversationTitleDraft = 'Exam review'
+  mockedApi.patch.mockResolvedValueOnce({
+    data: createConversationResponse({ id: 33, title: 'Exam review' }),
+  })
+  await (wrapper.vm as any).renameActiveConversation()
+  mockedApi.delete.mockResolvedValueOnce({ data: null })
+  await (wrapper.vm as any).deleteActiveConversation()
+  await flushPromises()
+
+  expect(mockedApi.get).toHaveBeenCalledWith(
+    '/workspaces/1/conversations',
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect(mockedApi.patch).toHaveBeenCalledWith(
+    '/workspaces/1/conversations/33',
+    { title: 'Exam review' },
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect(mockedApi.delete).toHaveBeenCalledWith(
+    '/workspaces/1/conversations/33',
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).conversations).toEqual([])
+  expect((wrapper.vm as any).activeConversationId).toBeNull()
 })
 
 test('does not send a QA request for a blank question', async () => {

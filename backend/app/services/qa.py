@@ -40,6 +40,7 @@ def ask_workspace_question(
     tags: list[str] | None,
     file_extension: str | None,
     conversation_context: str | None = None,
+    retrieval_question: str | None = None,
     vector_index,
     embedder,
     chat_provider,
@@ -53,6 +54,7 @@ def ask_workspace_question(
         raise ValueError("Question must include searchable text")
     if len(normalized_question) > _QUESTION_CHAR_LIMIT:
         raise ValueError(f"Question must be {_QUESTION_CHAR_LIMIT} characters or fewer")
+    search_question = (retrieval_question or normalized_question).strip() or normalized_question
 
     documents = list_documents(session, workspace_id=workspace_id)
     documents_by_id = {document.id: document for document in documents}
@@ -67,7 +69,7 @@ def ask_workspace_question(
 
     results = _retrieve_candidates(
         workspace_id=workspace_id,
-        question=normalized_question,
+        question=search_question,
         mode=mode,
         document_id=document_id,
         tags=tags,
@@ -80,7 +82,7 @@ def ask_workspace_question(
         return _build_refusal(question=normalized_question, citations=[])
 
     selected = _select_evidence(
-        question=normalized_question,
+        question=search_question,
         results=results,
         rerank_provider=rerank_provider,
     )
