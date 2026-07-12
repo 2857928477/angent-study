@@ -1,3 +1,5 @@
+import json
+
 from sqlmodel import Session
 
 from backend.app.models.document import Document, DocumentStatus
@@ -10,7 +12,31 @@ class StubChatProvider:
         self.response = response
 
     def complete(self, prompt: str) -> str:
-        return self.response
+        lines = [line.strip() for line in self.response.splitlines() if line.strip()]
+        summary = lines[0].split(":", 1)[-1].strip()
+        points = [line.lstrip("-").strip() for line in lines if line.startswith("-")]
+        citation_indexes = [
+            index
+            for index, line in enumerate(
+                [line for line in prompt.splitlines() if line.startswith("[")],
+                start=1,
+            )
+        ]
+        return json.dumps(
+            {
+                "summary": summary,
+                "summary_citation_indexes": citation_indexes,
+                "key_points": [
+                    {"text": point, "citation_indexes": citation_indexes}
+                    for point in points
+                ],
+                "section_summaries": [],
+                "keywords": [{"text": "retrieval practice", "citation_indexes": citation_indexes}],
+                "review_outline": [{"text": "Review Chapter 4", "citation_indexes": citation_indexes}],
+                "study_questions": [],
+                "insufficient_evidence": False,
+            }
+        )
 
 
 def _login(client):
@@ -84,6 +110,8 @@ def test_summary_endpoint_returns_grounded_summary(client):
     assert payload["document_id"] == document_id
     assert payload["grounded"] is True
     assert payload["key_points"] == ["Retrieval practice strengthens memory."]
+    assert payload["keywords"][0]["text"] == "retrieval practice"
+    assert payload["review_outline"][0]["citations"]
     assert payload["citations"][0]["filename"] == "notes.md"
 
 

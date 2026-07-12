@@ -112,6 +112,24 @@ export type DocumentSummaryResponse = {
   document_id: number
   summary: string
   key_points: string[]
+  section_summaries: Array<{
+    heading: string
+    summary: string
+    citations: QACitation[]
+  }>
+  keywords: Array<{
+    text: string
+    citations: QACitation[]
+  }>
+  review_outline: Array<{
+    text: string
+    citations: QACitation[]
+  }>
+  study_questions: Array<{
+    question: string
+    answer: string
+    citations: QACitation[]
+  }>
   grounded: boolean
   reason: string | null
   citations: QACitation[]

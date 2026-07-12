@@ -307,6 +307,60 @@
           <ul v-if="documentSummaryResult.key_points.length" class="summary-points">
             <li v-for="point in documentSummaryResult.key_points" :key="point">{{ point }}</li>
           </ul>
+          <div v-if="documentSummaryResult.section_summaries.length" class="study-block">
+            <h4>章节摘要</h4>
+            <div v-for="section in documentSummaryResult.section_summaries" :key="section.heading">
+              <strong>{{ section.heading }}</strong>
+              <p>{{ section.summary }}</p>
+              <button
+                v-if="section.citations.length"
+                class="source-link"
+                type="button"
+                @click="openGroundedItemCitation(section.citations)"
+              >
+                查看来源
+              </button>
+            </div>
+          </div>
+          <div v-if="documentSummaryResult.keywords.length" class="study-block">
+            <h4>关键词</h4>
+            <div class="tag-list">
+              <el-tag v-for="keyword in documentSummaryResult.keywords" :key="keyword.text" effect="plain">
+                {{ keyword.text }}
+              </el-tag>
+            </div>
+          </div>
+          <div v-if="documentSummaryResult.review_outline.length" class="study-block">
+            <h4>复习提纲</h4>
+            <ol class="summary-points">
+              <li v-for="item in documentSummaryResult.review_outline" :key="item.text">
+                {{ item.text }}
+                <button
+                  v-if="item.citations.length"
+                  class="source-link"
+                  type="button"
+                  @click="openGroundedItemCitation(item.citations)"
+                >
+                  来源
+                </button>
+              </li>
+            </ol>
+          </div>
+          <div v-if="documentSummaryResult.study_questions.length" class="study-block">
+            <h4>自测问题</h4>
+            <div v-for="item in documentSummaryResult.study_questions" :key="item.question">
+              <strong>{{ item.question }}</strong>
+              <p>{{ item.answer }}</p>
+              <button
+                v-if="item.citations.length"
+                class="source-link"
+                type="button"
+                @click="openGroundedItemCitation(item.citations)"
+              >
+                查看来源
+              </button>
+            </div>
+          </div>
           <div v-if="documentSummaryResult.citations.length" class="citation-list">
             <button
               v-for="citation in documentSummaryResult.citations"
@@ -842,6 +896,12 @@ async function openSummaryCitation(citation: QACitation) {
   await loadDocumentDetail(citation.document_id, { open: true })
 }
 
+async function openGroundedItemCitation(citations: QACitation[]) {
+  const citation = citations[0]
+  if (!citation) return
+  await openSummaryCitation(citation)
+}
+
 async function runKnowledgeSearch() {
   if (!selectedWorkspaceId.value || !knowledgeQuery.value.trim()) {
     searchResults.value = []
@@ -1135,6 +1195,7 @@ defineExpose({
   limitKnowledgeSearchToCurrentDocument,
   limitQaToCurrentDocument,
   openQaCitation,
+  openGroundedItemCitation,
   openSummaryCitation,
   qaErrorMessage,
   qaQuestion,
@@ -1342,6 +1403,27 @@ defineExpose({
   padding-left: 18px;
   color: #334155;
   line-height: 1.7;
+}
+
+.study-block {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.study-block h4,
+.study-block p {
+  margin: 0;
+}
+
+.source-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #0369a1;
+  font: inherit;
+  cursor: pointer;
 }
 
 .document-card {

@@ -153,6 +153,22 @@ function createDocumentSummaryResponse(overrides: Partial<Record<string, unknown
     document_id: 9,
     summary: 'Retrieval practice helps learners remember material by recalling it.',
     key_points: ['Retrieval practice strengthens memory.'],
+    section_summaries: [
+      {
+        heading: 'Chapter 4',
+        summary: 'Retrieval practice strengthens memory.',
+        citations: [createQACitation()],
+      },
+    ],
+    keywords: [{ text: 'retrieval practice', citations: [createQACitation()] }],
+    review_outline: [{ text: 'Review Chapter 4', citations: [createQACitation()] }],
+    study_questions: [
+      {
+        question: 'What strengthens memory?',
+        answer: 'Retrieval practice.',
+        citations: [createQACitation()],
+      },
+    ],
     grounded: true,
     reason: null,
     citations: [createQACitation()],
@@ -1983,6 +1999,10 @@ test('summarizes the current document and opens summary citations', async () => 
   )
   expect((wrapper.vm as any).documentSummaryResult.summary).toContain('Retrieval practice helps')
   expect(wrapper.text()).toContain('Retrieval practice helps learners remember')
+  expect(wrapper.text()).toContain('章节摘要')
+  expect(wrapper.text()).toContain('retrieval practice')
+  expect(wrapper.text()).toContain('Review Chapter 4')
+  expect(wrapper.text()).toContain('What strengthens memory?')
   expect((wrapper.vm as any).documentDetail.filename).toBe('notes.md')
   expect((wrapper.vm as any).activeSearchResult.section_heading).toBe('Chapter 4')
 })
