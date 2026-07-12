@@ -142,6 +142,7 @@ def test_qa_ask_returns_refusal_payload_when_evidence_is_insufficient(client):
     payload = response.json()
     assert payload["grounded"] is False
     assert payload["reason"] == "insufficient_evidence"
+    assert payload["answer"] == "根据当前资料，没有找到足够依据回答这个问题。"
 
 
 def test_qa_ask_with_conversation_id_persists_turn(client):

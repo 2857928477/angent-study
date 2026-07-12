@@ -209,6 +209,26 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+test('renders defense-friendly Chinese QA controls', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({
+      data: { items: [createWorkspace()] },
+    })
+    .mockResolvedValueOnce({
+      data: { items: [] },
+    })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('知识问答')
+  expect(wrapper.text()).toContain('可信回答')
+  expect(wrapper.text()).toContain('当前文档')
+  expect(wrapper.text()).toContain('新建对话')
+  expect(wrapper.text()).toContain('提问')
+  expect(wrapper.text()).not.toContain('Grounded Answer')
+})
+
 test('loads document detail and saves tags', async () => {
   mockedApi.get
     .mockResolvedValueOnce({
@@ -1811,7 +1831,7 @@ test('renders refusal answers and preserves citations returned by the backend', 
     })
     .mockResolvedValueOnce({
       data: createQAResponse({
-        answer: 'The available evidence is not sufficient to answer this question.',
+        answer: '根据当前资料，没有找到足够依据回答这个问题。',
         grounded: false,
         reason: 'insufficient_evidence',
       }),
@@ -1825,9 +1845,7 @@ test('renders refusal answers and preserves citations returned by the backend', 
   await flushPromises()
 
   expect((wrapper.vm as any).qaResult.grounded).toBe(false)
-  expect(wrapper.text()).toContain(
-    'The available evidence is not sufficient to answer this question.',
-  )
+  expect(wrapper.text()).toContain('根据当前资料，没有找到足够依据回答这个问题。')
   expect(wrapper.text()).toContain('notes.md')
 })
 

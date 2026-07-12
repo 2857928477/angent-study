@@ -17,6 +17,7 @@
         <el-form-item label="密码">
           <el-input v-model="form.password" type="password" show-password />
         </el-form-item>
+        <p v-if="authErrorMessage" class="error-message">{{ authErrorMessage }}</p>
         <el-button type="primary" native-type="submit" :loading="loading" block>
           {{ mode === 'login' ? '登录' : '注册并进入' }}
         </el-button>
@@ -35,13 +36,27 @@ const router = useRouter()
 const session = useSessionStore()
 const mode = ref<'login' | 'register'>('login')
 const loading = ref(false)
+const authErrorMessage = ref('')
 const form = reactive({
   email: 'admin@example.com',
   password: 'Password123!',
 })
 
+function extractErrorMessage(error: unknown, fallback: string) {
+  if (typeof error === 'object' && error !== null) {
+    const response = (error as { response?: { data?: { detail?: unknown } } }).response
+    const detail = response?.data?.detail
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail
+    }
+  }
+  return fallback
+}
+
 async function submit() {
+  if (loading.value) return
   loading.value = true
+  authErrorMessage.value = ''
   try {
     const url = mode.value === 'login' ? '/auth/login' : '/auth/register'
     const { data } = await api.post(url, form)
@@ -49,6 +64,8 @@ async function submit() {
     session.user = data.user
     session.currentWorkspace = data.current_workspace
     await router.push('/app')
+  } catch (error) {
+    authErrorMessage.value = extractErrorMessage(error, '登录失败，请确认后端服务已启动。')
   } finally {
     loading.value = false
   }
@@ -97,6 +114,11 @@ async function submit() {
 
 .panel {
   align-self: center;
+}
+
+.error-message {
+  color: #ef4444;
+  margin: 0 0 16px;
 }
 
 @media (max-width: 900px) {

@@ -43,8 +43,6 @@ def test_runtime_services_configures_openai_compatible_models_when_key_is_presen
     assert services.rerank_provider.model == "deepseek-v4-flash"
     assert services.rerank_provider.api_key == "sk-test"
     assert services.rerank_provider.base_url == "https://api.deepseek.com"
-    assert services.chat_provider.complete("hello").startswith("hello")
-    assert services.rerank_provider.rerank("q", ["a", "b"]) == [0, 1]
 
 
 def test_runtime_services_uses_local_fallbacks_when_openai_key_is_missing(tmp_path):
@@ -60,5 +58,7 @@ def test_runtime_services_uses_local_fallbacks_when_openai_key_is_missing(tmp_pa
 
     assert services.embedding_backend == "hash"
     assert isinstance(services.embedder, HashEmbeddingProvider)
-    assert services.chat_provider.complete("fallback prompt").startswith("fallback prompt")
+    fallback = services.chat_provider.complete("fallback prompt")
+    assert "当前使用本地兜底模式" in fallback
+    assert "fallback prompt" not in fallback
     assert services.rerank_provider.rerank("query", ["one", "two"]) == [0, 1]

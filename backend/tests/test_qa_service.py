@@ -172,7 +172,7 @@ def test_ask_workspace_question_refuses_when_no_evidence_is_found(engine):
     assert result["grounded"] is False
     assert result["reason"] == "insufficient_evidence"
     assert result["citations"] == []
-    assert "evidence" in result["answer"].lower()
+    assert result["answer"] == "根据当前资料，没有找到足够依据回答这个问题。"
 
 
 def test_ask_workspace_question_refuses_unknown_document_without_retrieval_or_model_calls(engine):
@@ -382,6 +382,7 @@ def test_ask_workspace_question_keeps_considered_citations_on_refusal(engine):
     assert result["reason"] == "insufficient_evidence"
     assert len(result["citations"]) == 1
     assert result["citations"][0]["storage_path"] == "workspace_1/notes.md"
+    assert result["answer"] == "根据当前资料，没有找到足够依据回答这个问题。"
 
 
 def test_ask_workspace_question_falls_back_to_original_order_when_rerank_is_invalid(engine):

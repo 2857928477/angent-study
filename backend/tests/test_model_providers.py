@@ -39,6 +39,21 @@ def test_openai_chat_provider_uses_chat_completions_with_custom_base_url(monkeyp
     }
 
 
+def test_openai_chat_provider_local_fallback_returns_demo_friendly_message():
+    provider = OpenAIChatProvider(model="deepseek-v4-flash", api_key="")
+
+    result = provider.complete(
+        "You answer only from the provided evidence.\n"
+        "Current question: 那我应该怎么复习？\n"
+        "Evidence:\n"
+        "[1] 选择题主要考查 ASCII、CPU、存储单位和网络基础。"
+    )
+
+    assert "当前使用本地兜底模式" in result
+    assert "建议配置真实大模型 API 后进行最终演示" in result
+    assert "You answer only from the provided evidence" not in result
+
+
 def test_openai_rerank_provider_uses_chat_completions_with_custom_base_url(monkeypatch):
     captured: dict[str, object] = {}
 

@@ -1,32 +1,86 @@
 import { createPinia } from 'pinia'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { mount } from '@vue/test-utils'
-import LoginView from '../src/views/LoginView.vue'
+import { beforeEach, expect, test, vi } from 'vitest'
 
-test('renders login call to action', async () => {
+import LoginView from '../src/views/LoginView.vue'
+import { api } from '../src/api'
+
+vi.mock('../src/api', () => ({
+  api: {
+    post: vi.fn(),
+  },
+}))
+
+const mockedApi = vi.mocked(api, true)
+
+async function mountLoginView() {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div />' } }],
+    routes: [
+      { path: '/login', component: LoginView },
+      { path: '/app', component: { template: '<div>dashboard</div>' } },
+    ],
   })
-  await router.push('/')
+  await router.push('/login')
   await router.isReady()
 
-  const wrapper = mount(LoginView, {
+  return mount(LoginView, {
     global: {
       plugins: [createPinia(), router],
       stubs: {
-        'router-link': true,
-        'router-view': true,
-        'el-card': true,
-        'el-tabs': true,
-        'el-tab-pane': true,
-        'el-form': true,
-        'el-form-item': true,
-        'el-input': true,
-        'el-button': true,
+        'el-card': { template: '<div><slot /></div>' },
+        'el-tabs': { template: '<div><slot /></div>' },
+        'el-tab-pane': { template: '<div />', props: ['label', 'name'] },
+        'el-form': {
+          template: '<form @submit.prevent="$emit(\'submit\', $event)"><slot /></form>',
+          emits: ['submit'],
+        },
+        'el-form-item': { template: '<label><slot /></label>' },
+        'el-input': {
+          props: ['modelValue', 'type'],
+          emits: ['update:modelValue'],
+          template:
+            '<input :type="type || \'text\'" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+        },
+        'el-button': {
+          props: ['nativeType', 'loading'],
+          template: '<button :type="nativeType || \'button\'" @click="$emit(\'click\')"><slot /></button>',
+          emits: ['click'],
+        },
+      },
+    },
+  })
+}
+
+beforeEach(() => {
+  mockedApi.post.mockReset()
+})
+
+test('renders login call to action', async () => {
+  const wrapper = await mountLoginView()
+
+  expect(wrapper.text()).toContain('学习助手Agent')
+})
+
+test('shows a visible error when login fails', async () => {
+  mockedApi.post.mockRejectedValueOnce({
+    response: {
+      data: {
+        detail: 'Invalid credentials',
       },
     },
   })
 
-  expect(wrapper.text()).toContain('学习助手Agent')
+  const wrapper = await mountLoginView()
+
+  await wrapper.find('form').trigger('submit')
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledTimes(1)
+  expect(mockedApi.post).toHaveBeenCalledWith('/auth/login', {
+    email: 'admin@example.com',
+    password: 'Password123!',
+  })
+  expect(wrapper.text()).toContain('Invalid credentials')
 })

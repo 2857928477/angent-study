@@ -4,7 +4,7 @@ from backend.app.core.config import RuntimePaths, Settings, build_runtime_paths
 
 
 def test_build_runtime_paths_uses_data_dir(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
 
     paths = build_runtime_paths(settings)
 
@@ -16,19 +16,19 @@ def test_build_runtime_paths_uses_data_dir(tmp_path: Path) -> None:
 
 
 def test_settings_exposes_default_workspace_name(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
 
     assert settings.default_workspace_name == "默认工作区"
 
 
 def test_settings_default_to_deepseek_openai_compatible_base_url(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
 
     assert settings.openai_base_url == "https://api.deepseek.com"
 
 
 def test_settings_default_to_local_chat_and_rerank_providers(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path)
+    settings = Settings(data_dir=tmp_path, _env_file=None)
 
     assert settings.chat_provider == "local"
     assert settings.rerank_provider == "local"

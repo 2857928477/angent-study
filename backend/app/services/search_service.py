@@ -19,8 +19,6 @@ def locate_best_excerpt(
     embedder,
     base_dir: Path | None = None,
 ) -> dict:
-    query_embedding = embedder.embed_text(query)
-    results = vector_index.search(workspace_id=workspace_id, query_embedding=query_embedding, top_k=20)
     document = session.get(Document, document_id) if session is not None else None
     if document is not None and document.workspace_id != workspace_id:
         document = None
@@ -50,6 +48,8 @@ def locate_best_excerpt(
                 "metadata": {},
             },
         }
+    query_embedding = embedder.embed_text(query)
+    results = vector_index.search(workspace_id=workspace_id, query_embedding=query_embedding, top_k=20)
     for result in results:
         if result.document_id != document_id:
             continue

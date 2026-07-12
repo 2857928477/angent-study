@@ -24,10 +24,10 @@ class RerankProvider(Protocol):
 
 
 def _local_completion(prompt: str, model: str) -> str:
-    preview = prompt.strip()[:120]
-    if not preview:
-        return f"(local fallback: {model})"
-    return f"{preview}\n\n(local fallback: {model})"
+    return (
+        f"当前使用本地兜底模式（{model}），已完成检索、证据组织和接口流程。"
+        "建议配置真实大模型 API 后进行最终演示；检索到的依据可在下方引用来源中查看。"
+    )
 
 
 def _local_rerank(candidates: list[str]) -> list[int]:

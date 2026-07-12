@@ -14,7 +14,7 @@ from backend.app.services.vector_index import SearchResult
 QAMode = Literal["semantic", "keyword", "hybrid"]
 
 _REFUSAL_REASON = "insufficient_evidence"
-_REFUSAL_ANSWER = "No sufficient evidence to answer this question."
+_REFUSAL_ANSWER = "根据当前资料，没有找到足够依据回答这个问题。"
 _SEARCH_LIMIT = 20
 _EVIDENCE_LIMIT = 5
 _EVIDENCE_EXCERPT_CHAR_LIMIT = 800

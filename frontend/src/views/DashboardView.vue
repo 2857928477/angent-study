@@ -2,9 +2,9 @@
   <div class="dashboard">
     <aside class="sidebar">
       <div class="brand">
-        <p class="eyebrow">Workspace</p>
+        <p class="eyebrow">工作区</p>
         <h1>学习助手Agent</h1>
-        <p class="summary">围绕文档上传、解析、OCR、入库、检索与来源定位的基础平台。</p>
+        <p class="summary">围绕本地学习资料进行检索、问答、摘要与来源追溯的 Agent 演示台。</p>
       </div>
 
       <section class="panel">
@@ -52,7 +52,7 @@
     <main class="content">
       <header class="content-header">
         <div>
-          <p class="eyebrow">Document Library</p>
+          <p class="eyebrow">文档库</p>
           <h2>文档库</h2>
         </div>
         <div class="content-actions">
@@ -76,7 +76,7 @@
       <section class="search-shell">
         <div class="search-shell__header">
           <div>
-            <p class="eyebrow">Knowledge Search</p>
+            <p class="eyebrow">知识检索</p>
             <h3>检索与来源定位</h3>
           </div>
           <div class="search-controls">
@@ -136,8 +136,8 @@
       <section class="qa-shell">
         <div class="qa-shell__header">
           <div>
-            <p class="eyebrow">Knowledge QA</p>
-            <h3>Grounded Answer</h3>
+            <p class="eyebrow">知识问答</p>
+            <h3>可信回答</h3>
           </div>
           <div class="search-controls">
             <el-button
@@ -145,18 +145,18 @@
               :type="limitQaToCurrentDocument ? 'primary' : 'default'"
               @click="toggleQaScope"
             >
-              Current document
+              当前文档
             </el-button>
             <el-button plain :disabled="isAskingQuestion" @click="startNewConversation">
-              New conversation
+              新建对话
             </el-button>
             <el-input
               v-model="qaQuestion"
-              placeholder="Ask one question against the active workspace"
+              placeholder="围绕当前资料提一个问题"
               clearable
             />
             <el-button type="primary" :loading="isAskingQuestion" @click="askDashboardQuestion">
-              Ask
+              提问
             </el-button>
           </div>
         </div>
@@ -164,10 +164,10 @@
         <p v-if="qaErrorMessage" class="section-hint error-hint">{{ qaErrorMessage }}</p>
         <article v-if="qaResult" class="qa-result-card">
           <p class="qa-result-status" :data-grounded="qaResult.grounded">
-            {{ qaResult.grounded ? 'Grounded answer' : 'Insufficient evidence' }}
+            {{ qaResult.grounded ? '可信回答' : '依据不足' }}
           </p>
           <p v-if="activeConversationId" class="section-hint">
-            Conversation #{{ activeConversationId }}
+            当前对话 #{{ activeConversationId }}
           </p>
           <pre class="excerpt">{{ qaResult.answer }}</pre>
           <div v-if="qaResult.citations.length" class="citation-list">
@@ -180,7 +180,7 @@
             >
               <strong>{{ citation.filename }}</strong>
               <p class="search-location">
-                {{ citation.section_heading || 'Unsectioned excerpt' }}
+                {{ citation.section_heading || '未定位章节' }}
                 <span>·</span>
                 {{ citation.storage_path }}
               </p>
@@ -189,7 +189,7 @@
           </div>
         </article>
         <p v-else class="section-hint">
-          Ask one question to get a grounded answer from indexed documents.
+          输入问题后，系统会基于已入库资料生成带来源引用的回答。
         </p>
       </section>
 
@@ -246,7 +246,7 @@
       <div v-if="documentDetail" class="detail-panel">
         <header class="detail-header">
           <div>
-            <p class="eyebrow">Document Detail</p>
+            <p class="eyebrow">文档详情</p>
             <h2>{{ documentDetail.filename }}</h2>
             <p class="detail-path">{{ documentDetail.storage_path }}</p>
           </div>
@@ -299,9 +299,9 @@
 
         <p v-if="summaryErrorMessage" class="panel-hint error-hint">{{ summaryErrorMessage }}</p>
         <section v-if="documentSummaryResult" class="detail-section summary-result">
-          <h3>Document Summary</h3>
+          <h3>文档摘要</h3>
           <p class="qa-result-status" :data-grounded="documentSummaryResult.grounded">
-            {{ documentSummaryResult.grounded ? 'Grounded summary' : 'Insufficient evidence' }}
+            {{ documentSummaryResult.grounded ? '可信摘要' : '依据不足' }}
           </p>
           <pre class="excerpt">{{ documentSummaryResult.summary }}</pre>
           <ul v-if="documentSummaryResult.key_points.length" class="summary-points">
@@ -317,8 +317,8 @@
             >
               <strong>{{ citation.filename }}</strong>
               <p class="search-location">
-                {{ citation.section_heading || 'Unsectioned excerpt' }}
-                <span>路</span>
+                {{ citation.section_heading || '未定位章节' }}
+                <span>·</span>
                 {{ citation.storage_path }}
               </p>
               <pre class="excerpt">{{ citation.excerpt }}</pre>
@@ -373,7 +373,7 @@
             :loading="isSummarizingDocument"
             @click="summarizeCurrentDocument"
           >
-            Summary
+            生成摘要
           </el-button>
           <el-button type="danger" plain :loading="isDeletingDocument" @click="deleteDocument">
             删除文档
@@ -902,7 +902,7 @@ async function askDashboardQuestion() {
   } catch (error) {
     qaErrorMessage.value = extractErrorMessage(
       error,
-      'Unable to ask the workspace question right now.',
+      '当前无法完成知识问答，请确认后端服务和模型配置是否正常。',
     )
   } finally {
     isAskingQuestion.value = false
@@ -938,7 +938,7 @@ async function summarizeCurrentDocument() {
   } catch (error) {
     summaryErrorMessage.value = extractErrorMessage(
       error,
-      'Unable to summarize the current document right now.',
+      '当前无法生成文档摘要，请确认文档已完成入库并检查模型配置。',
     )
   } finally {
     isSummarizingDocument.value = false

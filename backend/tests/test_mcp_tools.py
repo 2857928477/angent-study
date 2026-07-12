@@ -12,6 +12,16 @@ from backend.app.services.embeddings import HashEmbeddingProvider
 from backend.app.services.vector_index import InMemoryVectorIndex, VectorChunk
 
 
+class ForbiddenEmbeddingProvider:
+    def embed_text(self, text: str) -> list[float]:
+        raise AssertionError("invalid document should skip embedding")
+
+
+class ForbiddenVectorIndex:
+    def search(self, **kwargs) -> list:
+        raise AssertionError("invalid document should skip vector search")
+
+
 def test_scan_import_documents_tool_returns_summary() -> None:
     result = scan_import_documents({"root": "data"})
 
@@ -163,3 +173,28 @@ def test_locate_document_excerpt_closes_built_runtime_services(tmp_path: Path, m
     assert result["document_id"] == 11
     assert result["matched"] is False
     assert fake_services.closed is True
+
+
+def test_locate_document_excerpt_skips_retrieval_for_missing_document(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    engine = build_engine(settings)
+    create_db_and_tables(engine)
+
+    with Session(engine) as session:
+        bootstrap_initial_data(session, settings)
+
+    result = locate_document_excerpt(
+        {
+            "document_id": 999,
+            "workspace_id": 1,
+            "query": "retrieval",
+            "vector_index": ForbiddenVectorIndex(),
+            "embedder": ForbiddenEmbeddingProvider(),
+            "data_dir": str(settings.data_dir),
+        }
+    )
+
+    assert result["document_id"] == 999
+    assert result["matched"] is False
+    assert result["excerpt"] == ""
+    assert result["location"]["storage_path"] == ""

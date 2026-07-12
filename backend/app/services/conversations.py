@@ -9,6 +9,7 @@ from backend.app.models.conversation import Conversation, ConversationTurn
 
 _RECENT_TURN_LIMIT = 3
 _CONTEXT_TEXT_LIMIT = 600
+_CONTEXT_TOTAL_LIMIT = 1800
 
 
 def create_conversation(
@@ -89,14 +90,27 @@ def save_conversation_turn(
 def build_recent_turn_context(turns: list[ConversationTurn]) -> str:
     if not turns:
         return ""
-    parts = ["Recent conversation:"]
+    blocks: list[str] = []
     for turn in turns:
-        parts.append(f"User: {_compact_text(turn.question)}")
-        parts.append(f"Assistant: {_compact_text(turn.answer)}")
+        parts = [
+            f"User: {_compact_text(turn.question)}",
+            f"Assistant: {_compact_text(turn.answer)}",
+        ]
         source = _first_source_label(turn.citations)
         if source:
             parts.append(f"Source: {source}")
-    return "\n".join(parts)
+        blocks.append("\n".join(parts))
+
+    heading = "Recent conversation:"
+    selected: list[str] = []
+    current_length = len(heading)
+    for block in reversed(blocks):
+        additional_length = len(block) + 1
+        if current_length + additional_length > _CONTEXT_TOTAL_LIMIT:
+            continue
+        selected.append(block)
+        current_length += additional_length
+    return "\n".join([heading, *reversed(selected)])
 
 
 def _compact_text(value: str) -> str:

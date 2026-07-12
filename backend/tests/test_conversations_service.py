@@ -91,3 +91,25 @@ def test_recent_turn_context_is_compact_and_bounded(engine):
     assert "User: What is retrieval practice?" in context
     assert "Assistant: Retrieval practice strengthens long-term memory" in context
     assert "Source: notes.md / Chapter 4" in context
+
+
+def test_recent_turn_context_caps_total_length_and_keeps_latest_turn(engine):
+    with Session(engine) as session:
+        conversation = create_conversation(session, workspace_id=1, owner_user_id=1)
+        for index in range(3):
+            save_conversation_turn(
+                session,
+                conversation=conversation,
+                question=f"Question {index} " + ("q" * 900),
+                answer=f"Answer {index} " + ("a" * 900),
+                grounded=True,
+                reason=None,
+                citations=[{"filename": "notes.md", "section_heading": f"Chapter {index}"}],
+            )
+        turns = list_recent_turns(session, conversation_id=conversation.id, limit=3)
+
+    context = build_recent_turn_context(turns)
+
+    assert len(context) <= 1800
+    assert "Question 2" in context
+    assert "Answer 2" in context
