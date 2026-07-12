@@ -1,9 +1,18 @@
+import json
+
+
 class StubChatProvider:
     def __init__(self, response: str) -> None:
         self.response = response
 
     def complete(self, prompt: str) -> str:
-        return self.response
+        return json.dumps(
+            {
+                "answer": self.response,
+                "citation_indexes": [1],
+                "insufficient_evidence": False,
+            }
+        )
 
 
 def test_qa_ask_returns_grounded_answer_with_citations(client):

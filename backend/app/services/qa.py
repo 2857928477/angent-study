@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,6 +19,10 @@ from backend.app.services.vector_index import SearchResult
 QAMode = Literal["semantic", "keyword", "hybrid"]
 
 _REFUSAL_REASON = "insufficient_evidence"
+_MODEL_UNAVAILABLE_REASON = "model_unavailable"
+_MODEL_UNAVAILABLE_ANSWER = "The model is unavailable; retrieved sources are preserved."
+_INVALID_GROUNDING_REASON = "invalid_grounding"
+_INVALID_GROUNDING_ANSWER = "The model response did not contain valid citations."
 _REFUSAL_ANSWER = "根据当前资料，没有找到足够依据回答这个问题。"
 _SEARCH_LIMIT = 20
 _EVIDENCE_LIMIT = 5
@@ -79,6 +84,8 @@ def ask_workspace_question(
         results=results,
         rerank_provider=rerank_provider,
     )
+    if not selected:
+        return _build_refusal(question=normalized_question, citations=[])
     citations = [
         _citation_payload(
             document=eligible_documents_by_id.get(result.document_id),
@@ -87,23 +94,29 @@ def ask_workspace_question(
         )
         for result in selected
     ]
-    if not selected:
-        return _build_refusal(question=normalized_question, citations=[])
+    if getattr(chat_provider, "is_available", True) is False:
+        return _build_unavailable(question=normalized_question, citations=citations)
     prompt = _build_grounded_prompt(
         question=normalized_question,
         evidence=selected,
         conversation_context=conversation_context,
     )
-    answer = chat_provider.complete(prompt).strip()
-    if not answer or answer == "INSUFFICIENT_EVIDENCE":
+    raw_answer = chat_provider.complete(prompt).strip()
+    if not raw_answer or raw_answer == "INSUFFICIENT_EVIDENCE":
         return _build_refusal(question=normalized_question, citations=citations)
+    parsed = _parse_grounded_response(raw_answer, evidence_count=len(selected))
+    if parsed is None:
+        return _build_invalid_grounding(question=normalized_question)
+    if parsed["insufficient_evidence"]:
+        return _build_refusal(question=normalized_question, citations=citations)
+    cited_evidence = [citations[index - 1] for index in parsed["citation_indexes"]]
 
     return {
         "question": normalized_question,
-        "answer": answer,
+        "answer": parsed["answer"],
         "grounded": True,
         "reason": None,
-        "citations": citations,
+        "citations": cited_evidence,
     }
 
 
@@ -188,7 +201,8 @@ def _has_searchable_text(value: str) -> bool:
 def _select_evidence(*, question: str, results: list[SearchResult], rerank_provider) -> list[SearchResult]:
     if not results:
         return []
-    window = _dedupe_evidence_by_excerpt(results[:_EVIDENCE_LIMIT])
+    deduped = _dedupe_evidence_by_excerpt(results)
+    window = _prioritize_distinct_documents(deduped)[:_EVIDENCE_LIMIT]
     if len(window) > 1:
         ranking = rerank_provider.rerank(question, [_evidence_excerpt(item.text) for item in window])
         if not _is_valid_ranking(ranking=ranking, candidate_count=len(window)):
@@ -196,6 +210,19 @@ def _select_evidence(*, question: str, results: list[SearchResult], rerank_provi
         window = [window[index] for index in ranking]
 
     return window
+
+
+def _prioritize_distinct_documents(results: list[SearchResult]) -> list[SearchResult]:
+    distinct: list[SearchResult] = []
+    remaining: list[SearchResult] = []
+    seen_document_ids: set[int] = set()
+    for result in results:
+        if result.document_id in seen_document_ids:
+            remaining.append(result)
+            continue
+        seen_document_ids.add(result.document_id)
+        distinct.append(result)
+    return distinct + remaining
 
 
 def _dedupe_evidence_by_excerpt(results: list[SearchResult]) -> list[SearchResult]:
@@ -219,7 +246,9 @@ def _build_grounded_prompt(
     parts = [
         "You answer only from the provided evidence.",
         "Use the recent conversation only to understand references in the current question.",
-        "If the evidence is insufficient, return INSUFFICIENT_EVIDENCE.",
+        "Return only a JSON object with answer, citation_indexes, and insufficient_evidence.",
+        "citation_indexes must contain the 1-based evidence numbers actually used in the answer.",
+        "If evidence is insufficient, set insufficient_evidence to true and citation_indexes to [].",
     ]
     if conversation_context:
         parts.extend(["", conversation_context.strip()])
@@ -267,6 +296,43 @@ def _is_valid_ranking(*, ranking: list[int], candidate_count: int) -> bool:
     return sorted(ranking) == list(range(candidate_count))
 
 
+def _parse_grounded_response(raw_response: str, *, evidence_count: int) -> dict[str, Any] | None:
+    normalized = raw_response.strip()
+    if normalized.startswith("```json") and normalized.endswith("```"):
+        normalized = normalized[7:-3].strip()
+    elif normalized.startswith("```") and normalized.endswith("```"):
+        normalized = normalized[3:-3].strip()
+    try:
+        payload = json.loads(normalized)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    answer = payload.get("answer")
+    indexes = payload.get("citation_indexes")
+    insufficient = payload.get("insufficient_evidence")
+    if not isinstance(insufficient, bool) or not isinstance(indexes, list):
+        return None
+    if insufficient:
+        return {
+            "answer": answer if isinstance(answer, str) else "",
+            "citation_indexes": [],
+            "insufficient_evidence": True,
+        }
+    if not isinstance(answer, str) or not answer.strip() or not indexes:
+        return None
+    if any(type(index) is not int for index in indexes):
+        return None
+    unique_indexes = list(dict.fromkeys(indexes))
+    if any(index < 1 or index > evidence_count for index in unique_indexes):
+        return None
+    return {
+        "answer": answer.strip(),
+        "citation_indexes": unique_indexes,
+        "insufficient_evidence": False,
+    }
+
+
 def _build_refusal(*, question: str, citations: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "question": question,
@@ -274,4 +340,24 @@ def _build_refusal(*, question: str, citations: list[dict[str, Any]]) -> dict[st
         "grounded": False,
         "reason": _REFUSAL_REASON,
         "citations": citations,
+    }
+
+
+def _build_unavailable(*, question: str, citations: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "question": question,
+        "answer": _MODEL_UNAVAILABLE_ANSWER,
+        "grounded": False,
+        "reason": _MODEL_UNAVAILABLE_REASON,
+        "citations": citations,
+    }
+
+
+def _build_invalid_grounding(*, question: str) -> dict[str, Any]:
+    return {
+        "question": question,
+        "answer": _INVALID_GROUNDING_ANSWER,
+        "grounded": False,
+        "reason": _INVALID_GROUNDING_REASON,
+        "citations": [],
     }

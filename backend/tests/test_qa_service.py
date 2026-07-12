@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ class StubChatProvider:
         self.response = response
 
     def complete(self, prompt: str) -> str:
-        return self.response
+        return _structured_response(self.response)
 
 
 class CapturingChatProvider:
@@ -24,7 +25,36 @@ class CapturingChatProvider:
 
     def complete(self, prompt: str) -> str:
         self.prompts.append(prompt)
+        return _structured_response(self.response)
+
+
+class UnavailableChatProvider:
+    is_available = False
+
+    def complete(self, prompt: str) -> str:
+        raise AssertionError("unavailable provider should not be called")
+
+
+class RawChatProvider:
+    is_available = True
+
+    def __init__(self, response: str) -> None:
+        self.response = response
+
+    def complete(self, prompt: str) -> str:
         return self.response
+
+
+def _structured_response(response: str) -> str:
+    if not response or response == "INSUFFICIENT_EVIDENCE" or response.startswith("{"):
+        return response
+    return json.dumps(
+        {
+            "answer": response,
+            "citation_indexes": [1],
+            "insufficient_evidence": False,
+        }
+    )
 
 
 class StubRerankProvider:
@@ -733,3 +763,151 @@ def test_ask_workspace_question_skips_rerank_when_duplicate_excerpts_leave_singl
 
     assert result["grounded"] is True
     assert len(result["citations"]) == 1
+
+
+def test_ask_workspace_question_returns_only_model_selected_citations(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    response = json.dumps(
+        {
+            "answer": "The second source provides the requested detail.",
+            "citation_indexes": [2],
+            "insufficient_evidence": False,
+        }
+    )
+    with Session(engine) as session:
+        first = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="first.md",
+            text="Retrieval practice supports memory.",
+        )
+        second = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="second.md",
+            text="Retrieval practice should include delayed review.",
+        )
+        _index_document(vector_index, embedder, first, "Retrieval practice supports memory.")
+        _index_document(
+            vector_index,
+            embedder,
+            second,
+            "Retrieval practice should include delayed review.",
+        )
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="How should retrieval practice be reviewed?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=RawChatProvider(response),
+            rerank_provider=StubRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is True
+    assert [citation["filename"] for citation in result["citations"]] == ["first.md"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        "unstructured answer",
+        '{"answer":"answer","citation_indexes":[],"insufficient_evidence":false}',
+        '{"answer":"answer","citation_indexes":[99],"insufficient_evidence":false}',
+    ],
+)
+def test_ask_workspace_question_refuses_invalid_grounding_output(engine, response: str):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="Retrieval practice supports memory.",
+        )
+        _index_document(vector_index, embedder, document, "Retrieval practice supports memory.")
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What supports memory?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=RawChatProvider(response),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "invalid_grounding"
+    assert result["citations"] == []
+
+
+def test_ask_workspace_question_reports_model_unavailable_without_calling_chat(engine):
+    embedder = HashEmbeddingProvider(dimension=64)
+    vector_index = InMemoryVectorIndex()
+    with Session(engine) as session:
+        document = _create_document(
+            session,
+            workspace_id=1,
+            owner_user_id=1,
+            filename="notes.md",
+            text="Retrieval practice supports memory.",
+        )
+        _index_document(vector_index, embedder, document, "Retrieval practice supports memory.")
+
+        result = ask_workspace_question(
+            session=session,
+            workspace_id=1,
+            question="What supports memory?",
+            mode="hybrid",
+            document_id=None,
+            tags=None,
+            file_extension=None,
+            vector_index=vector_index,
+            embedder=embedder,
+            chat_provider=UnavailableChatProvider(),
+            rerank_provider=ForbiddenRerankProvider(),
+            base_dir=None,
+        )
+
+    assert result["grounded"] is False
+    assert result["reason"] == "model_unavailable"
+    assert len(result["citations"]) == 1
+
+
+def test_ask_workspace_question_prioritizes_distinct_documents_before_extra_chunks(engine):
+    from backend.app.services.qa import _select_evidence
+    from backend.app.services.vector_index import SearchResult
+
+    results = [
+        SearchResult("a-1", 1, 1, "first evidence", 0.9, {}),
+        SearchResult("a-2", 1, 1, "second evidence", 0.8, {}),
+        SearchResult("b-1", 2, 1, "third evidence", 0.7, {}),
+        SearchResult("c-1", 3, 1, "fourth evidence", 0.6, {}),
+        SearchResult("d-1", 4, 1, "fifth evidence", 0.5, {}),
+        SearchResult("e-1", 5, 1, "sixth evidence", 0.4, {}),
+    ]
+
+    selected = _select_evidence(
+        question="question",
+        results=results,
+        rerank_provider=StubRerankProvider(),
+    )
+
+    assert [result.document_id for result in selected] == [1, 2, 3, 4, 5]

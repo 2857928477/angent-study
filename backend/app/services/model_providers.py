@@ -40,6 +40,10 @@ class OpenAIChatProvider:
     base_url: str = ""
     _client: Any | None = field(init=False, default=None, repr=False)
 
+    @property
+    def is_available(self) -> bool:
+        return bool(self.api_key)
+
     def complete(self, prompt: str) -> str:
         client = self._get_client()
         if client is None:
