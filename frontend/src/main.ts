@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import {
   ElButton,
   ElCard,
+  ElDialog,
   ElDrawer,
   ElEmpty,
   ElForm,
@@ -25,6 +26,7 @@ const app = createApp(App)
 for (const component of [
   ElButton,
   ElCard,
+  ElDialog,
   ElDrawer,
   ElEmpty,
   ElForm,
