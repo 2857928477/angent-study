@@ -18,6 +18,7 @@ from backend.app.services.conversations import (
     list_conversations_for_owner,
     update_conversation_title,
 )
+from backend.app.services.exports import render_conversation_markdown
 from backend.app.services.workspaces import get_workspace_for_owner
 
 router = APIRouter()
@@ -172,3 +173,31 @@ def delete_workspace_conversation(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
         delete_conversation(session, conversation=conversation)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/workspaces/{workspace_id}/conversations/{conversation_id}/export")
+def export_workspace_conversation(
+    workspace_id: int,
+    conversation_id: int,
+    request: Request,
+) -> Response:
+    user = require_current_user(request)
+    with Session(request.app.state.engine) as session:
+        workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
+        if workspace is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        conversation = get_conversation_for_owner(
+            session,
+            conversation_id=conversation_id,
+            workspace_id=workspace.id,
+            owner_user_id=user.id,
+        )
+        if conversation is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+        turns = list_conversation_turns(session, conversation_id=conversation.id)
+        content = render_conversation_markdown(conversation=conversation, turns=turns)
+        return Response(
+            content=content,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="conversation-{conversation.id}.md"'},
+        )

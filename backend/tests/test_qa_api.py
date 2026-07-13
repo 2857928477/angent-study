@@ -27,6 +27,16 @@ class CapturingEmbeddingProvider:
         return self.delegate.embed_text(text)
 
 
+class CapturingChatProvider(StubChatProvider):
+    def __init__(self, response: str) -> None:
+        super().__init__(response)
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return super().complete(prompt)
+
+
 def test_qa_ask_returns_grounded_answer_with_citations(client):
     login = client.post(
         "/api/auth/login",
@@ -292,3 +302,30 @@ def test_qa_follow_up_retrieval_reuses_recent_question_and_source(client):
     assert first_question in embedder.inputs[-1]
     assert "notes.md / Chapter 4" in embedder.inputs[-1]
     assert "What is the second point?" in embedder.inputs[-1]
+
+
+def test_qa_uses_saved_answer_language_without_extra_model_calls(client):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "admin@example.com", "password": "Password123!"},
+    ).json()
+    headers = {"Authorization": f"Bearer {login['access_token']}"}
+    workspace_id = login["current_workspace"]["id"]
+    chat_provider = CapturingChatProvider("Retrieval practice strengthens memory.")
+    client.app.state.services.chat_provider = chat_provider
+    client.patch("/api/preferences", headers=headers, json={"answer_language": "en"})
+    client.post(
+        f"/api/workspaces/{workspace_id}/documents/upload",
+        headers=headers,
+        files={"files": ("notes.md", b"Retrieval practice strengthens memory.", "text/markdown")},
+    )
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/qa/ask",
+        headers=headers,
+        json={"question": "What strengthens memory?"},
+    )
+
+    assert response.status_code == 200
+    assert len(chat_provider.prompts) == 1
+    assert "Answer language: en" in chat_provider.prompts[0]

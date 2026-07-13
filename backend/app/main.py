@@ -8,6 +8,7 @@ from sqlmodel import Session
 from backend.app.api.auth import router as auth_router
 from backend.app.api.conversations import router as conversations_router
 from backend.app.api.documents import router as documents_router
+from backend.app.api.preferences import router as preferences_router
 from backend.app.api.qa import router as qa_router
 from backend.app.api.search import router as search_router
 from backend.app.api.summary import router as summary_router
@@ -44,6 +45,7 @@ def build_app(settings: Settings | None = None, engine=None) -> FastAPI:
     app.include_router(conversations_router, prefix="/api", tags=["conversations"])
     app.include_router(documents_router, prefix="/api", tags=["documents"])
     app.include_router(qa_router, prefix="/api", tags=["qa"])
+    app.include_router(preferences_router, prefix="/api", tags=["preferences"])
     app.include_router(search_router, prefix="/api", tags=["search"])
     app.include_router(summary_router, prefix="/api", tags=["summary"])
     return app

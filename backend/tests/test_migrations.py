@@ -25,9 +25,10 @@ def test_build_app_upgrades_new_database_to_alembic_head(tmp_path):
         "document",
         "sessiontoken",
         "user",
+        "userpreference",
         "workspace",
     }.issubset(tables)
-    assert revision == "20260712_0001"
+    assert revision == "20260713_0002"
     app.state.services.close()
     engine.dispose()
 
@@ -66,8 +67,8 @@ def test_build_app_baselines_existing_database_without_losing_data(tmp_path):
     assert preserved_user.email == "existing@example.com"
     assert preserved_workspace is not None
     assert preserved_workspace.name == "Existing workspace"
-    assert revision == "20260712_0001"
-    assert {"conversation", "conversationturn", "sessiontoken"}.issubset(
+    assert revision == "20260713_0002"
+    assert {"conversation", "conversationturn", "sessiontoken", "userpreference"}.issubset(
         inspect(engine).get_table_names()
     )
     app.state.services.close()

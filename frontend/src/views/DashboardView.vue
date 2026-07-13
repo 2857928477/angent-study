@@ -37,6 +37,31 @@
         </p>
       </section>
 
+      <section class="panel">
+        <label class="panel-label">个人偏好</label>
+        <el-select v-model="searchMode" placeholder="默认检索模式" style="width: 100%">
+          <el-option label="混合检索" value="hybrid" />
+          <el-option label="语义检索" value="semantic" />
+          <el-option label="关键词检索" value="keyword" />
+        </el-select>
+        <el-select v-model="answerLanguage" placeholder="回答语言" style="width: 100%">
+          <el-option label="中文" value="zh-CN" />
+          <el-option label="English" value="en" />
+        </el-select>
+        <el-select v-model="defaultQaScope" placeholder="默认问答范围" style="width: 100%">
+          <el-option label="当前工作区" value="workspace" />
+          <el-option label="当前文档" value="current_document" />
+        </el-select>
+        <div class="panel-actions">
+          <el-button plain :loading="isSavingPreferences" @click="loadUserPreferences">
+            加载
+          </el-button>
+          <el-button type="primary" :loading="isSavingPreferences" @click="saveUserPreferences">
+            保存
+          </el-button>
+        </div>
+      </section>
+
       <section class="panel stats">
         <div>
           <span class="stats-label">文档数</span>
@@ -196,6 +221,14 @@
           >
             删除对话
           </el-button>
+          <el-button
+            plain
+            :disabled="!activeConversationId"
+            :loading="isExportingMarkdown"
+            @click="exportActiveConversation"
+          >
+            导出对话
+          </el-button>
         </div>
         <p v-if="qaErrorMessage" class="section-hint error-hint">{{ qaErrorMessage }}</p>
         <article v-if="qaResult" class="qa-result-card">
@@ -335,7 +368,12 @@
 
         <p v-if="summaryErrorMessage" class="panel-hint error-hint">{{ summaryErrorMessage }}</p>
         <section v-if="documentSummaryResult" class="detail-section summary-result">
-          <h3>文档摘要</h3>
+          <div class="detail-header">
+            <h3>文档摘要</h3>
+            <el-button plain :loading="isExportingMarkdown" @click="exportCurrentSummary">
+              导出摘要
+            </el-button>
+          </div>
           <p class="qa-result-status" :data-grounded="documentSummaryResult.grounded">
             {{ documentSummaryResult.grounded ? '可信摘要' : '依据不足' }}
           </p>
@@ -483,10 +521,14 @@ import {
   api,
   askWorkspaceQuestion as requestWorkspaceQuestion,
   createConversation,
+  exportConversation,
+  exportDocumentSummary,
+  getPreferences,
   listConversations,
   removeConversation,
   renameConversation,
   summarizeDocument,
+  updatePreferences,
   type ConversationResponse,
   type DocumentDetail,
   type DocumentSummaryResponse,
@@ -542,6 +584,10 @@ const activeConversationId = ref<number | null>(null)
 const conversations = ref<ConversationResponse[]>([])
 const conversationTitleDraft = ref('')
 const isManagingConversation = ref(false)
+const answerLanguage = ref<'zh-CN' | 'en'>('zh-CN')
+const defaultQaScope = ref<'workspace' | 'current_document'>('workspace')
+const isSavingPreferences = ref(false)
+const isExportingMarkdown = ref(false)
 const documentSummaryResult = ref<DocumentSummaryResponse | null>(null)
 const isSummarizingDocument = ref(false)
 const summaryErrorMessage = ref('')
@@ -1091,6 +1137,84 @@ async function deleteActiveConversation() {
   }
 }
 
+async function loadUserPreferences() {
+  isSavingPreferences.value = true
+  try {
+    const preference = await getPreferences(session.accessToken)
+    searchMode.value = preference.default_search_mode
+    answerLanguage.value = preference.answer_language
+    defaultQaScope.value = preference.default_qa_scope
+    limitQaToCurrentDocument.value =
+      preference.default_qa_scope === 'current_document' && documentDetail.value !== null
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法加载个人偏好。')
+  } finally {
+    isSavingPreferences.value = false
+  }
+}
+
+async function saveUserPreferences() {
+  isSavingPreferences.value = true
+  try {
+    await updatePreferences(
+      {
+        default_search_mode: searchMode.value,
+        answer_language: answerLanguage.value,
+        default_qa_scope: defaultQaScope.value,
+      },
+      session.accessToken,
+    )
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法保存个人偏好。')
+  } finally {
+    isSavingPreferences.value = false
+  }
+}
+
+function downloadMarkdown(content: string, filename: string) {
+  if (typeof URL.createObjectURL !== 'function') return
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+async function exportActiveConversation() {
+  if (!selectedWorkspaceId.value || !activeConversationId.value) return
+  isExportingMarkdown.value = true
+  try {
+    const content = await exportConversation(
+      selectedWorkspaceId.value,
+      activeConversationId.value,
+      session.accessToken,
+    )
+    downloadMarkdown(content, `conversation-${activeConversationId.value}.md`)
+  } catch (error) {
+    qaErrorMessage.value = extractErrorMessage(error, '无法导出对话。')
+  } finally {
+    isExportingMarkdown.value = false
+  }
+}
+
+async function exportCurrentSummary() {
+  if (!selectedWorkspaceId.value || !documentDetail.value) return
+  isExportingMarkdown.value = true
+  try {
+    const content = await exportDocumentSummary(
+      selectedWorkspaceId.value,
+      documentDetail.value.id,
+      session.accessToken,
+    )
+    downloadMarkdown(content, `document-${documentDetail.value.id}-summary.md`)
+  } catch (error) {
+    summaryErrorMessage.value = extractErrorMessage(error, '无法导出文档摘要。')
+  } finally {
+    isExportingMarkdown.value = false
+  }
+}
+
 async function summarizeCurrentDocument() {
   if (!selectedWorkspaceId.value || !documentDetail.value) return
   summaryErrorMessage.value = ''
@@ -1287,11 +1411,15 @@ watch(isDetailOpen, (open) => {
 
 defineExpose({
   activeConversationId,
+  answerLanguage,
   askDashboardQuestion,
   conversationTitleDraft,
   conversations,
   deleteActiveConversation,
+  defaultQaScope,
   documentSummaryResult,
+  exportActiveConversation,
+  exportCurrentSummary,
   documents,
   documentDetail,
   documentExtensionFilter,
@@ -1305,6 +1433,7 @@ defineExpose({
   limitKnowledgeSearchToCurrentDocument,
   limitQaToCurrentDocument,
   loadConversations,
+  loadUserPreferences,
   openQaCitation,
   openGroundedItemCitation,
   openSummaryCitation,
@@ -1333,6 +1462,7 @@ defineExpose({
   openDocumentDetail,
   refreshDocuments,
   saveTags,
+  saveUserPreferences,
   toggleQaScope,
   toggleKnowledgeSearchScope,
   uploadDocuments,

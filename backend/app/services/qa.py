@@ -41,6 +41,7 @@ def ask_workspace_question(
     file_extension: str | None,
     conversation_context: str | None = None,
     retrieval_question: str | None = None,
+    answer_language: str = "zh-CN",
     vector_index,
     embedder,
     chat_provider,
@@ -102,6 +103,7 @@ def ask_workspace_question(
         question=normalized_question,
         evidence=selected,
         conversation_context=conversation_context,
+        answer_language=answer_language,
     )
     raw_answer = chat_provider.complete(prompt).strip()
     if not raw_answer or raw_answer == "INSUFFICIENT_EVIDENCE":
@@ -244,6 +246,7 @@ def _build_grounded_prompt(
     question: str,
     evidence: list[SearchResult],
     conversation_context: str | None = None,
+    answer_language: str = "zh-CN",
 ) -> str:
     parts = [
         "You answer only from the provided evidence.",
@@ -251,6 +254,7 @@ def _build_grounded_prompt(
         "Return only a JSON object with answer, citation_indexes, and insufficient_evidence.",
         "citation_indexes must contain the 1-based evidence numbers actually used in the answer.",
         "If evidence is insufficient, set insufficient_evidence to true and citation_indexes to [].",
+        f"Answer language: {answer_language}",
     ]
     if conversation_context:
         parts.extend(["", conversation_context.strip()])

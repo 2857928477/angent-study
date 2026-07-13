@@ -92,6 +92,13 @@ export type ConversationResponse = {
   turns: ConversationTurn[]
 }
 
+export type UserPreference = {
+  default_search_mode: 'hybrid' | 'semantic' | 'keyword'
+  answer_language: 'zh-CN' | 'en'
+  default_qa_scope: 'workspace' | 'current_document'
+  updated_at: string
+}
+
 export type QAAskRequest = {
   question: string
   mode?: 'hybrid' | 'semantic' | 'keyword'
@@ -191,6 +198,56 @@ export async function removeConversation(
   await api.delete(`/workspaces/${workspaceId}/conversations/${conversationId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
+}
+
+export async function getPreferences(accessToken: string) {
+  const { data } = await api.get<UserPreference>('/preferences', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  return data
+}
+
+export async function updatePreferences(
+  payload: Pick<
+    UserPreference,
+    'default_search_mode' | 'answer_language' | 'default_qa_scope'
+  >,
+  accessToken: string,
+) {
+  const { data } = await api.patch<UserPreference>('/preferences', payload, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  return data
+}
+
+export async function exportDocumentSummary(
+  workspaceId: number,
+  documentId: number,
+  accessToken: string,
+) {
+  const { data } = await api.get<string>(
+    `/workspaces/${workspaceId}/documents/${documentId}/summary/export`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      responseType: 'text',
+    },
+  )
+  return data
+}
+
+export async function exportConversation(
+  workspaceId: number,
+  conversationId: number,
+  accessToken: string,
+) {
+  const { data } = await api.get<string>(
+    `/workspaces/${workspaceId}/conversations/${conversationId}/export`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      responseType: 'text',
+    },
+  )
+  return data
 }
 
 export async function summarizeDocument(

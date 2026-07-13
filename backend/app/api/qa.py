@@ -12,6 +12,7 @@ from backend.app.services.conversations import (
     list_recent_turns,
     save_conversation_turn,
 )
+from backend.app.services.preferences import get_or_create_user_preference
 from backend.app.services.qa import ask_workspace_question
 from backend.app.services.workspaces import get_workspace_for_owner
 
@@ -29,6 +30,7 @@ def ask_workspace_question_endpoint(
         workspace = get_workspace_for_owner(session, workspace_id=workspace_id, owner_user_id=user.id)
         if workspace is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        preference = get_or_create_user_preference(session, user_id=user.id)
         conversation = None
         conversation_context = ""
         retrieval_question = payload.question
@@ -55,6 +57,7 @@ def ask_workspace_question_endpoint(
                 file_extension=payload.file_extension,
                 conversation_context=conversation_context,
                 retrieval_question=retrieval_question,
+                answer_language=preference.answer_language,
                 vector_index=request.app.state.services.vector_index,
                 embedder=request.app.state.services.embedder,
                 chat_provider=request.app.state.services.chat_provider,

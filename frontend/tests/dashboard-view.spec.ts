@@ -61,6 +61,32 @@ vi.mock('../src/api', () => {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
     }),
+    getPreferences: vi.fn(async (accessToken: string) => {
+      const response = await mockedApi.get('/preferences', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      return response.data
+    }),
+    updatePreferences: vi.fn(async (payload: unknown, accessToken: string) => {
+      const response = await mockedApi.patch('/preferences', payload, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      return response.data
+    }),
+    exportConversation: vi.fn(async (workspaceId: number, conversationId: number, accessToken: string) => {
+      const response = await mockedApi.get(
+        `/workspaces/${workspaceId}/conversations/${conversationId}/export`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, responseType: 'text' },
+      )
+      return response.data
+    }),
+    exportDocumentSummary: vi.fn(async (workspaceId: number, documentId: number, accessToken: string) => {
+      const response = await mockedApi.get(
+        `/workspaces/${workspaceId}/documents/${documentId}/summary/export`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, responseType: 'text' },
+      )
+      return response.data
+    }),
     summarizeDocument: vi.fn(async (workspaceId: number, documentId: number, accessToken: string) => {
       const response = await mockedApi.post(
         `/workspaces/${workspaceId}/documents/${documentId}/summary`,
@@ -1868,6 +1894,58 @@ test('loads renames and deletes workspace conversations', async () => {
   )
   expect((wrapper.vm as any).conversations).toEqual([])
   expect((wrapper.vm as any).activeConversationId).toBeNull()
+})
+
+test('loads and saves preferences and exports markdown without model requests', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [createDocumentSummary()] } })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  mockedApi.get.mockResolvedValueOnce({
+    data: {
+      default_search_mode: 'keyword',
+      answer_language: 'en',
+      default_qa_scope: 'current_document',
+      updated_at: '2026-07-13T00:00:00Z',
+    },
+  })
+  await (wrapper.vm as any).loadUserPreferences()
+  mockedApi.patch.mockResolvedValueOnce({ data: {} })
+  await (wrapper.vm as any).saveUserPreferences()
+
+  ;(wrapper.vm as any).activeConversationId = 33
+  ;(wrapper.vm as any).documentDetail = {
+    ...createDocumentSummary(),
+    document_kind: 'text',
+    ocr_required: false,
+    preview_excerpt: 'Preview',
+    preview_sections: [],
+  }
+  mockedApi.get
+    .mockResolvedValueOnce({ data: '# Conversation' })
+    .mockResolvedValueOnce({ data: '# Summary' })
+  await (wrapper.vm as any).exportActiveConversation()
+  await (wrapper.vm as any).exportCurrentSummary()
+
+  expect((wrapper.vm as any).searchMode).toBe('keyword')
+  expect((wrapper.vm as any).answerLanguage).toBe('en')
+  expect(mockedApi.patch).toHaveBeenCalledWith(
+    '/preferences',
+    expect.objectContaining({ answer_language: 'en' }),
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect(mockedApi.get).toHaveBeenCalledWith(
+    '/workspaces/1/conversations/33/export',
+    expect.objectContaining({ responseType: 'text' }),
+  )
+  expect(mockedApi.get).toHaveBeenCalledWith(
+    '/workspaces/1/documents/9/summary/export',
+    expect.objectContaining({ responseType: 'text' }),
+  )
+  expect(mockedApi.post).not.toHaveBeenCalled()
 })
 
 test('does not send a QA request for a blank question', async () => {
