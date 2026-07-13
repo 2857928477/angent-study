@@ -239,7 +239,16 @@ function mountDashboard() {
           template: '<div />',
         },
         'el-upload': { template: '<div><slot /></div>' },
-        'el-button': { template: '<button><slot /></button>' },
+        'el-button': {
+          props: ['type', 'disabled', 'loading'],
+          template:
+            '<button v-bind="$attrs" :data-type="type" :disabled="disabled"><slot /></button>',
+        },
+        'el-dialog': {
+          props: ['modelValue', 'title'],
+          template:
+            '<div v-if="modelValue"><h2>{{ title }}</h2><slot /><slot name="footer" /></div>',
+        },
         'el-drawer': { template: '<div><slot /><slot name="footer" /></div>' },
         'el-tag': { template: '<span><slot /></span>' },
         'el-input': {
@@ -290,6 +299,104 @@ test('renders defense-friendly Chinese QA controls', async () => {
   expect(wrapper.text()).toContain('新建对话')
   expect(wrapper.text()).toContain('提问')
   expect(wrapper.text()).not.toContain('Grounded Answer')
+})
+
+test('renders workspace actions and primary preference load button', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+
+  expect(wrapper.find('[data-testid="create-workspace"]').exists()).toBe(true)
+  expect(wrapper.find('[data-testid="rename-workspace"]').exists()).toBe(true)
+  expect(wrapper.find('[data-testid="delete-workspace"]').exists()).toBe(true)
+  expect(wrapper.find('[data-testid="load-preferences"]').attributes('data-type')).toBe('primary')
+})
+
+test('creates a workspace and switches to it', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+  mockedApi.post.mockResolvedValueOnce({ data: createSecondWorkspace() })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  ;(wrapper.vm as any).openCreateWorkspaceDialog()
+  ;(wrapper.vm as any).workspaceNameDraft = 'Workspace 2'
+
+  await (wrapper.vm as any).submitWorkspace()
+  await flushPromises()
+
+  expect(mockedApi.post).toHaveBeenCalledWith(
+    '/workspaces',
+    { name: 'Workspace 2' },
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).selectedWorkspaceId).toBe(2)
+  expect((wrapper.vm as any).workspaces).toEqual([createWorkspace(), createSecondWorkspace()])
+  expect(useSessionStore().currentWorkspace?.id).toBe(2)
+})
+
+test('renames the current workspace in the list and session', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+  mockedApi.patch.mockResolvedValueOnce({
+    data: { ...createWorkspace(), name: '课程资料' },
+  })
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  ;(wrapper.vm as any).openRenameWorkspaceDialog()
+  ;(wrapper.vm as any).workspaceNameDraft = '课程资料'
+
+  await (wrapper.vm as any).submitWorkspace()
+  await flushPromises()
+
+  expect(mockedApi.patch).toHaveBeenCalledWith(
+    '/workspaces/1',
+    { name: '课程资料' },
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).workspaces[0].name).toBe('课程资料')
+  expect(useSessionStore().currentWorkspace?.name).toBe('课程资料')
+})
+
+test('deletes an empty workspace and preserves state when deletion is rejected', async () => {
+  mockedApi.get
+    .mockResolvedValueOnce({ data: { items: [createWorkspace(), createSecondWorkspace()] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+    .mockResolvedValueOnce({ data: { items: [] } })
+  mockedApi.delete.mockResolvedValueOnce({})
+
+  const wrapper = mountDashboard()
+  await flushPromises()
+  ;(wrapper.vm as any).selectedWorkspaceId = 2
+  useSessionStore().currentWorkspace = createSecondWorkspace()
+
+  await (wrapper.vm as any).deleteCurrentWorkspace()
+  await flushPromises()
+
+  expect(mockedApi.delete).toHaveBeenCalledWith(
+    '/workspaces/2',
+    expect.objectContaining({ headers: expect.any(Object) }),
+  )
+  expect((wrapper.vm as any).selectedWorkspaceId).toBe(1)
+  expect(useSessionStore().currentWorkspace?.id).toBe(1)
+
+  mockedApi.delete.mockRejectedValueOnce({
+    response: { data: { detail: 'Workspace is not empty' } },
+  })
+  ;(wrapper.vm as any).searchKeyword = 'keep-me'
+
+  await (wrapper.vm as any).deleteCurrentWorkspace()
+
+  expect((wrapper.vm as any).searchKeyword).toBe('keep-me')
+  expect((wrapper.vm as any).selectedWorkspaceId).toBe(1)
+  expect((wrapper.vm as any).workspaceErrorMessage).toBe('Workspace is not empty')
 })
 
 test('loads document detail and saves tags', async () => {

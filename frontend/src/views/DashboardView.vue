@@ -22,6 +22,34 @@
             :value="workspace.id"
           />
         </el-select>
+        <div class="workspace-actions">
+          <el-button
+            type="primary"
+            data-testid="create-workspace"
+            :disabled="isSavingWorkspace || isDeletingWorkspace"
+            @click="openCreateWorkspaceDialog"
+          >
+            新建
+          </el-button>
+          <el-button
+            data-testid="rename-workspace"
+            :disabled="!selectedWorkspaceId || isSavingWorkspace || isDeletingWorkspace"
+            @click="openRenameWorkspaceDialog"
+          >
+            重命名
+          </el-button>
+          <el-button
+            type="danger"
+            data-testid="delete-workspace"
+            :disabled="!selectedWorkspaceId || isSavingWorkspace || isDeletingWorkspace"
+            @click="openDeleteWorkspaceDialog"
+          >
+            删除
+          </el-button>
+        </div>
+        <p v-if="workspaceErrorMessage" class="panel-hint error-hint">
+          {{ workspaceErrorMessage }}
+        </p>
       </section>
 
       <section class="panel">
@@ -53,7 +81,12 @@
           <el-option label="当前文档" value="current_document" />
         </el-select>
         <div class="panel-actions">
-          <el-button plain :loading="isSavingPreferences" @click="loadUserPreferences">
+          <el-button
+            type="primary"
+            data-testid="load-preferences"
+            :loading="isSavingPreferences"
+            @click="loadUserPreferences"
+          >
             加载
           </el-button>
           <el-button type="primary" :loading="isSavingPreferences" @click="saveUserPreferences">
@@ -311,6 +344,54 @@
       </section>
     </main>
 
+    <el-dialog
+      v-model="isWorkspaceDialogOpen"
+      :title="workspaceDialogMode === 'create' ? '新建工作区' : '重命名工作区'"
+      width="min(420px, 92vw)"
+    >
+      <el-input
+        v-model="workspaceNameDraft"
+        maxlength="120"
+        placeholder="输入工作区名称"
+        @keyup.enter="submitWorkspace"
+      />
+      <p v-if="workspaceErrorMessage" class="panel-hint error-hint workspace-dialog-error">
+        {{ workspaceErrorMessage }}
+      </p>
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button :disabled="isSavingWorkspace" @click="isWorkspaceDialogOpen = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="isSavingWorkspace" @click="submitWorkspace">
+            确定
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="isWorkspaceDeleteDialogOpen" title="删除工作区" width="min(420px, 92vw)">
+      <p class="section-hint">
+        仅可删除没有文档和对话的空工作区。确认删除“{{ currentWorkspaceName }}”吗？
+      </p>
+      <p v-if="workspaceErrorMessage" class="panel-hint error-hint workspace-dialog-error">
+        {{ workspaceErrorMessage }}
+      </p>
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button
+            :disabled="isDeletingWorkspace"
+            @click="isWorkspaceDeleteDialogOpen = false"
+          >
+            取消
+          </el-button>
+          <el-button type="danger" :loading="isDeletingWorkspace" @click="deleteCurrentWorkspace">
+            确认删除
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-drawer v-model="isDetailOpen" size="42%" :with-header="false">
       <div v-if="documentDetail" class="detail-panel">
         <header class="detail-header">
@@ -548,6 +629,13 @@ const session = useSessionStore()
 const workspaces = ref<Workspace[]>([])
 const documents = ref<DocumentSummary[]>([])
 const selectedWorkspaceId = ref<number | null>(null)
+const workspaceDialogMode = ref<'create' | 'rename'>('create')
+const workspaceNameDraft = ref('')
+const workspaceErrorMessage = ref('')
+const isWorkspaceDialogOpen = ref(false)
+const isWorkspaceDeleteDialogOpen = ref(false)
+const isSavingWorkspace = ref(false)
+const isDeletingWorkspace = ref(false)
 const documentDetail = ref<DocumentDetail | null>(null)
 const activeSearchResult = ref<SearchResultItem | null>(null)
 const searchResults = ref<SearchResultItem[]>([])
@@ -591,6 +679,10 @@ const isExportingMarkdown = ref(false)
 const documentSummaryResult = ref<DocumentSummaryResponse | null>(null)
 const isSummarizingDocument = ref(false)
 const summaryErrorMessage = ref('')
+
+const currentWorkspaceName = computed(
+  () => workspaces.value.find((item) => item.id === selectedWorkspaceId.value)?.name ?? '',
+)
 
 function isDocumentProcessing(status: string | null | undefined) {
   return status === 'pending' || status === 'processing'
@@ -817,9 +909,91 @@ function syncActiveSearchResultWithResults() {
 async function loadWorkspaces() {
   const { data } = await api.get('/workspaces', { headers: authHeader() })
   workspaces.value = data.items
-  selectedWorkspaceId.value = session.currentWorkspace?.id ?? data.items[0]?.id ?? null
-  session.currentWorkspace =
-    workspaces.value.find((item) => item.id === selectedWorkspaceId.value) ?? null
+  const preferredWorkspaceId = session.currentWorkspace?.id ?? selectedWorkspaceId.value
+  const selectedWorkspace =
+    workspaces.value.find((item) => item.id === preferredWorkspaceId) ?? workspaces.value[0] ?? null
+  selectedWorkspaceId.value = selectedWorkspace?.id ?? null
+  session.currentWorkspace = selectedWorkspace
+}
+
+function openCreateWorkspaceDialog() {
+  workspaceDialogMode.value = 'create'
+  workspaceNameDraft.value = ''
+  workspaceErrorMessage.value = ''
+  isWorkspaceDialogOpen.value = true
+}
+
+function openRenameWorkspaceDialog() {
+  const current = workspaces.value.find((item) => item.id === selectedWorkspaceId.value)
+  if (!current) return
+  workspaceDialogMode.value = 'rename'
+  workspaceNameDraft.value = current.name
+  workspaceErrorMessage.value = ''
+  isWorkspaceDialogOpen.value = true
+}
+
+function openDeleteWorkspaceDialog() {
+  if (!selectedWorkspaceId.value) return
+  workspaceErrorMessage.value = ''
+  isWorkspaceDeleteDialogOpen.value = true
+}
+
+async function submitWorkspace() {
+  const name = workspaceNameDraft.value.trim()
+  if (!name) {
+    workspaceErrorMessage.value = '请输入工作区名称。'
+    return
+  }
+
+  isSavingWorkspace.value = true
+  workspaceErrorMessage.value = ''
+  try {
+    if (workspaceDialogMode.value === 'create') {
+      const { data } = await api.post<Workspace>(
+        '/workspaces',
+        { name },
+        { headers: authHeader() },
+      )
+      workspaces.value = [...workspaces.value, data]
+      selectedWorkspaceId.value = data.id
+      await handleWorkspaceChange(data.id)
+    } else {
+      if (!selectedWorkspaceId.value) return
+      const { data } = await api.patch<Workspace>(
+        `/workspaces/${selectedWorkspaceId.value}`,
+        { name },
+        { headers: authHeader() },
+      )
+      workspaces.value = workspaces.value.map((item) => (item.id === data.id ? data : item))
+      session.currentWorkspace = data
+    }
+    isWorkspaceDialogOpen.value = false
+    workspaceNameDraft.value = ''
+  } catch (error) {
+    workspaceErrorMessage.value = extractErrorMessage(error, '无法保存工作区。')
+  } finally {
+    isSavingWorkspace.value = false
+  }
+}
+
+async function deleteCurrentWorkspace() {
+  const workspaceId = selectedWorkspaceId.value
+  if (!workspaceId) return
+
+  isDeletingWorkspace.value = true
+  workspaceErrorMessage.value = ''
+  try {
+    await api.delete(`/workspaces/${workspaceId}`, { headers: authHeader() })
+    workspaces.value = workspaces.value.filter((item) => item.id !== workspaceId)
+    const nextWorkspaceId = workspaces.value[0]?.id ?? null
+    selectedWorkspaceId.value = nextWorkspaceId
+    isWorkspaceDeleteDialogOpen.value = false
+    await handleWorkspaceChange(nextWorkspaceId)
+  } catch (error) {
+    workspaceErrorMessage.value = extractErrorMessage(error, '无法删除工作区。')
+  } finally {
+    isDeletingWorkspace.value = false
+  }
 }
 
 async function loadDocuments({ syncPolling = true }: { syncPolling?: boolean } = {}) {
@@ -1416,6 +1590,7 @@ defineExpose({
   conversationTitleDraft,
   conversations,
   deleteActiveConversation,
+  deleteCurrentWorkspace,
   defaultQaScope,
   documentSummaryResult,
   exportActiveConversation,
@@ -1434,6 +1609,8 @@ defineExpose({
   limitQaToCurrentDocument,
   loadConversations,
   loadUserPreferences,
+  openCreateWorkspaceDialog,
+  openRenameWorkspaceDialog,
   openQaCitation,
   openGroundedItemCitation,
   openSummaryCitation,
@@ -1463,9 +1640,14 @@ defineExpose({
   refreshDocuments,
   saveTags,
   saveUserPreferences,
+  selectedWorkspaceId,
+  submitWorkspace,
   toggleQaScope,
   toggleKnowledgeSearchScope,
   uploadDocuments,
+  workspaceErrorMessage,
+  workspaceNameDraft,
+  workspaces,
 })
 </script>
 
@@ -1531,6 +1713,31 @@ defineExpose({
 
 .upload-button {
   width: 100%;
+}
+
+.workspace-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.workspace-actions :deep(.el-button) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  white-space: normal;
+}
+
+.workspace-dialog-error {
+  margin-top: 12px;
+  padding: 10px 12px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .stats {
